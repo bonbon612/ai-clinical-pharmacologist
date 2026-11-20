@@ -64,11 +64,18 @@ if st.session_state.get("tools_key") != (source, url):
         st.stop()
 
 tools = st.session_state.get("tools", [])
-filter_text = st.text_input("Поиск", placeholder="рСКФ, препарат, Глазго…")
+filter_text = st.text_input(
+    "Найти инструмент",
+    placeholder="например: PubMed, ИМТ, Глазго",
+    help="Фильтрует список MCP-инструментов. Название препарата или поисковый запрос вводится ниже, в форме выбранного инструмента.",
+)
 visible = [tool for tool in tools if filter_text.lower() in
            f"{tool.get('name', '')} {tool.get('description', '')}".lower()]
 if not visible:
-    st.info("Инструменты не найдены")
+    st.info(
+        "Инструменты с таким названием не найдены. Очистите это поле, выберите нужный инструмент, "
+        "а затем введите препарат или запрос в его форме."
+    )
     st.stop()
 
 labels = {f"{tool.get('name')} — {tool.get('description', '')}": tool for tool in visible}
