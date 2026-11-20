@@ -15,10 +15,11 @@ st.set_page_config(page_title="MCP · Клинический фармаколо�
 st.title("ИИ клинический фармаколог · MCP")
 st.caption("Калькуляторы и поиск лекарств. Без LLM.")
 
+GLAMA_PUBMED_URL = "https://glama.ai/mcp/servers/cyanheads/pubmed-mcp-server"
 SOURCES = {
     "Локальный · stdio": ("stdio", ""),
     "Сетевой · Streamable HTTP": ("network", os.getenv("MCP_NETWORK_URL", "http://127.0.0.1:8000/mcp")),
-    "Внешний · PubMed MCP": ("remote", os.getenv(
+    "Внешний · PubMed MCP из Glama": ("remote", os.getenv(
         "MCP_REMOTE_URL", "https://pubmed.caseyjhand.com/mcp")),
     "Дополнительно · RxNorm + DailyMed": ("evidence", os.getenv(
         "MCP_EVIDENCE_URL", "http://127.0.0.1:4173/api/mcp")),
@@ -42,6 +43,9 @@ source, default_url = SOURCES[source_label]
 url = default_url
 if source != "stdio":
     url = st.sidebar.text_input("MCP URL", default_url)
+if source == "remote":
+    st.sidebar.link_button("Карточка MCP в Glama", GLAMA_PUBMED_URL, width="stretch")
+    st.sidebar.caption("Сервер выбран из каталога Glama: Biology & Medicine · Research & Data · Search.")
 
 if st.sidebar.button("Обновить инструменты", width="stretch") or "tools_key" not in st.session_state:
     try:

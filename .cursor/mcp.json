@@ -8,7 +8,7 @@
     "clinical-network": {
       "url": "http://127.0.0.1:8000/mcp"
     },
-    "pubmed-remote": {
+    "pubmed-glama": {
       "url": "https://pubmed.caseyjhand.com/mcp"
     },
     "clinical-evidence": {

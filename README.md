@@ -3,7 +3,7 @@
 Учебная мультиагентная система с двумя локальными интерфейсами:
 
 - web-приложение RxNorm + DailyMed: <http://127.0.0.1:4173/>;
-- MCP-лаборатория с `stdio`, Streamable HTTP/SSE и удалённым PubMed MCP.
+- MCP-лаборатория с `stdio`, Streamable HTTP/SSE и удалённым PubMed MCP, выбранным из каталога Glama.
 
 Система работает без LLM. Клинические калькуляторы детерминированы, а сведения о лекарствах поступают из [RxNorm](https://lhncbc.nlm.nih.gov/RxNav/APIs/RxNormAPIs.html) и [DailyMed](https://dailymed.nlm.nih.gov/dailymed/app-support-web-services.cfm).
 
@@ -15,7 +15,7 @@
 |---|---|---|
 | `clinical-calculators` | JSON-RPC 2.0 через stdin/stdout | ИМТ, CKD-EPI 2021, Cockcroft–Gault, CHA₂DS₂-VASc, GCS, каталог |
 | `clinical-calculators` | Streamable HTTP `:8000/mcp`; совместимый SSE `/sse` + `/messages` | те же 6 инструментов с общей валидацией |
-| `pubmed-mcp-server` | удалённый Streamable HTTP `https://pubmed.caseyjhand.com/mcp` | поиск PubMed, получение статей, цитаты и MeSH |
+| [`pubmed-mcp-server`](https://glama.ai/mcp/servers/cyanheads/pubmed-mcp-server) | удалённый Streamable HTTP `https://pubmed.caseyjhand.com/mcp` | поиск PubMed, получение статей, цитаты и MeSH |
 | `clinical-evidence` | локальный HTTP `POST /api/mcp` | поиск RxNorm, инструкции DailyMed, проверка терапии |
 
 ```mermaid
@@ -23,7 +23,7 @@ flowchart LR
     UI[Streamlit] --> C[Асинхронный MCP-клиент]
     C --> S[stdio]
     C --> H[Streamable HTTP / SSE]
-    C --> P[Удалённый PubMed MCP]
+    C --> P[PubMed MCP из Glama]
     C --> R[Дополнительный RxNorm/DailyMed MCP]
     R --> RX[RxNorm]
     R --> DM[DailyMed]
@@ -48,7 +48,7 @@ python -m venv .venv
 .venv\Scripts\python -m clinical_mcp.launcher
 ```
 
-Откройте <http://localhost:8501>. Launcher поднимает сетевой MCP на `:8000`, дополнительный провайдер RxNorm/DailyMed на `:4173` и завершает оба вместе с интерфейсом. PubMed MCP вызывается по удалённому HTTPS-адресу и не требует локального процесса или API-ключа.
+Откройте <http://localhost:8501>. Launcher поднимает сетевой MCP на `:8000`, дополнительный провайдер RxNorm/DailyMed на `:4173` и завершает оба вместе с интерфейсом. PubMed MCP выбран по [карточке Glama](https://glama.ai/mcp/servers/cyanheads/pubmed-mcp-server), вызывается по указанному там публичному HTTPS-адресу и не требует локального процесса или API-ключа.
 
 Локальные серверы слушают loopback-интерфейс `127.0.0.1` и недоступны другим устройствам сети. Адрес удалённого сервера можно заменить переменной `MCP_REMOTE_URL`.
 
@@ -71,7 +71,7 @@ python -m venv .venv
 
 1. `Локальный · stdio` → `calculate_bmi` → масса `70`, рост `175` → `22.9 кг/м²`.
 2. `Сетевой · Streamable HTTP` → `calculate_gcs` → `4`, `5`, `6` → `15 баллов`.
-3. `Внешний · PubMed MCP` → `pubmed_search_articles` → запрос `metformin chronic kidney disease`, `maxResults=5`, `summaryCount=3` → PMID, краткие сведения и ссылка PubMed.
+3. `Внешний · PubMed MCP из Glama` → `pubmed_search_articles` → запрос `metformin chronic kidney disease`, `maxResults=5`, `summaryCount=3` → PMID, краткие сведения и ссылка PubMed.
 4. Откройте `JSON-RPC инспектор`: слева показан запрос `tools/call`, справа полный ответ удалённого сервера.
 5. Дополнительный режим `RxNorm + DailyMed` можно использовать для поиска конкретного лекарства и инструкции.
 
@@ -137,7 +137,8 @@ server.mjs          HTTP API и локальный MCP
 - [MCP Python SDK 2.x](https://py.sdk.modelcontextprotocol.io/)
 - [MCP: запуск серверов](https://github.com/modelcontextprotocol/python-sdk/blob/main/docs/run/index.md)
 - [MCP: клиентские транспорты](https://github.com/modelcontextprotocol/python-sdk/blob/main/docs/client/transports.md)
-- [PubMed MCP: исходный код и опубликованный remote endpoint](https://github.com/cyanheads/pubmed-mcp-server/blob/main/server.json)
+- [PubMed MCP в каталоге Glama](https://glama.ai/mcp/servers/cyanheads/pubmed-mcp-server)
+- [Исходный код и манифест опубликованного адреса](https://github.com/cyanheads/pubmed-mcp-server/blob/main/server.json)
 - [RxNorm API](https://lhncbc.nlm.nih.gov/RxNav/APIs/RxNormAPIs.html)
 - [DailyMed Web Services](https://dailymed.nlm.nih.gov/dailymed/app-support-web-services.cfm)
 - [Лекции по мультиагентным системам](https://edwfa.github.io/mas-lecture/)
