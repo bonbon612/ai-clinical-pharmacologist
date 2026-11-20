@@ -37,6 +37,12 @@ SMART_DEFAULTS = {
     "maxResults": 5,
     "summaryCount": 3,
 }
+FIELD_LABELS = {
+    "weight_kg": "Масса, кг",
+    "height_cm": "Рост, см",
+    "age_years": "Возраст, лет",
+    "creatinine_mg_dl": "Креатинин, мг/дл",
+}
 
 source_label = st.sidebar.selectbox("Источник", list(SOURCES))
 source, default_url = SOURCES[source_label]
@@ -68,21 +74,11 @@ if st.session_state.get("tools_key") != (source, url):
         st.stop()
 
 tools = st.session_state.get("tools", [])
-filter_text = st.text_input(
-    "Найти инструмент",
-    placeholder="например: PubMed, ИМТ, Глазго",
-    help="Фильтрует список MCP-инструментов. Название препарата или поисковый запрос вводится ниже, в форме выбранного инструмента.",
-)
-visible = [tool for tool in tools if filter_text.lower() in
-           f"{tool.get('name', '')} {tool.get('description', '')}".lower()]
-if not visible:
-    st.info(
-        "Инструменты с таким названием не найдены. Очистите это поле, выберите нужный инструмент, "
-        "а затем введите препарат или запрос в его форме."
-    )
+if not tools:
+    st.info("Этот источник не вернул доступных инструментов.")
     st.stop()
 
-labels = {f"{tool.get('name')} — {tool.get('description', '')}": tool for tool in visible}
+labels = {f"{tool.get('name')} — {tool.get('description', '')}": tool for tool in tools}
 selected_label = st.selectbox("Инструмент", list(labels))
 tool = labels[selected_label]
 schema = tool.get("inputSchema") or tool.get("input_schema") or {"type": "object", "properties": {}}
@@ -92,7 +88,7 @@ values = {}
 columns = st.columns(2)
 for index, (name, field) in enumerate(schema.get("properties", {}).items()):
     with columns[index % 2]:
-        label = field.get("description") or name
+        label = field.get("description") or FIELD_LABELS.get(name, name)
         default = field.get("default", SMART_DEFAULTS.get(name, default_for(field)))
         key = f"arg_{source}_{tool.get('name')}_{name}"
         if field.get("enum"):
