@@ -21,8 +21,11 @@ SOURCES = {
     "Сетевой · Streamable HTTP": ("network", os.getenv("MCP_NETWORK_URL", "http://127.0.0.1:8000/mcp")),
     "Внешний · PubMed MCP из Glama": ("remote", os.getenv(
         "MCP_REMOTE_URL", "https://pubmed.caseyjhand.com/mcp")),
-    "Дополнительно · RxNorm + DailyMed": ("evidence", os.getenv(
-        "MCP_EVIDENCE_URL", "http://127.0.0.1:4173/api/mcp")),
+}
+PREFERRED_TOOLS = {
+    "stdio": "calculate_bmi",
+    "network": "calculate_gcs",
+    "remote": "pubmed_search_articles",
 }
 SMART_DEFAULTS = {
     "weight_kg": 70.0,
@@ -79,7 +82,13 @@ if not tools:
     st.stop()
 
 labels = {f"{tool.get('name')} — {tool.get('description', '')}": tool for tool in tools}
-selected_label = st.selectbox("Инструмент", list(labels))
+label_list = list(labels)
+preferred = PREFERRED_TOOLS.get(source)
+preferred_index = next(
+    (index for index, label in enumerate(label_list) if labels[label].get("name") == preferred),
+    0,
+)
+selected_label = st.selectbox("Инструмент", label_list, index=preferred_index)
 tool = labels[selected_label]
 schema = tool.get("inputSchema") or tool.get("input_schema") or {"type": "object", "properties": {}}
 
@@ -115,11 +124,14 @@ if st.button("Выполнить", type="primary"):
         with st.spinner("MCP tools/call"):
             result, exchange = asyncio.run(call_tool(source, url, tool["name"], arguments))
         st.session_state.result = result
+        st.session_state.result_key = (source, url, tool["name"])
         st.session_state.call_exchange = exchange
+        st.session_state.call_exchange_key = (source, url, tool["name"])
     except Exception as exc:
         st.error(str(exc))
 
-result = st.session_state.get("result")
+current_key = (source, url, tool["name"])
+result = st.session_state.get("result") if st.session_state.get("result_key") == current_key else None
 if result:
     risk_colors = {"low": "green", "attention": "blue", "moderate": "orange",
                    "high": "red", "critical": "red"}
@@ -141,7 +153,11 @@ if result:
         st.json(result)
 
 with st.expander("JSON-RPC инспектор"):
-    exchange = st.session_state.get("call_exchange") or st.session_state.get("list_exchange")
+    exchange = (
+        st.session_state.get("call_exchange")
+        if st.session_state.get("call_exchange_key") == current_key
+        else st.session_state.get("list_exchange")
+    )
     if exchange:
         left, right = st.columns(2)
         with left:
