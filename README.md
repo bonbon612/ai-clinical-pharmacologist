@@ -16,7 +16,6 @@
 | `clinical-calculators` | JSON-RPC 2.0 через stdin/stdout | ИМТ, CKD-EPI 2021, Cockcroft–Gault, CHA₂DS₂-VASc, GCS, каталог |
 | `clinical-calculators` | Streamable HTTP `:8000/mcp`; совместимый SSE `/sse` + `/messages` | те же 6 инструментов с общей валидацией |
 | [`pubmed-mcp-server`](https://glama.ai/mcp/servers/cyanheads/pubmed-mcp-server) | удалённый Streamable HTTP `https://pubmed.caseyjhand.com/mcp` | поиск PubMed, получение статей, цитаты и MeSH |
-| `clinical-evidence` | локальный HTTP `POST /api/mcp` | поиск RxNorm, инструкции DailyMed, проверка терапии |
 
 ```mermaid
 flowchart LR
@@ -24,9 +23,6 @@ flowchart LR
     C --> S[stdio]
     C --> H[Streamable HTTP / SSE]
     C --> P[PubMed MCP из Glama]
-    C --> R[Дополнительный RxNorm/DailyMed MCP]
-    R --> RX[RxNorm]
-    R --> DM[DailyMed]
     UI --> I[JSON-RPC инспектор]
 ```
 
@@ -34,7 +30,7 @@ Web-интерфейс получает список инструментов ч
 
 ## Запуск MCP-лаборатории
 
-Требуются Python 3.11+ и Node.js 22+.
+Для MCP-лаборатории требуется Python 3.11+.
 
 ```powershell
 python -m venv .venv
@@ -48,7 +44,7 @@ python -m venv .venv
 .venv\Scripts\python -m clinical_mcp.launcher
 ```
 
-Откройте <http://localhost:8501>. Launcher поднимает сетевой MCP на `:8000`, дополнительный провайдер RxNorm/DailyMed на `:4173` и завершает оба вместе с интерфейсом. PubMed MCP выбран по [карточке Glama](https://glama.ai/mcp/servers/cyanheads/pubmed-mcp-server), вызывается по указанному там публичному HTTPS-адресу и не требует локального процесса или API-ключа.
+Откройте <http://localhost:8501>. Launcher поднимает сетевой MCP на `:8000` и завершает его вместе с интерфейсом. PubMed MCP выбран по [карточке Glama](https://glama.ai/mcp/servers/cyanheads/pubmed-mcp-server), вызывается по указанному там публичному HTTPS-адресу и не требует локального процесса или API-ключа.
 
 Локальные серверы слушают loopback-интерфейс `127.0.0.1` и недоступны другим устройствам сети. Адрес удалённого сервера можно заменить переменной `MCP_REMOTE_URL`.
 
@@ -73,7 +69,6 @@ python -m venv .venv
 2. `Сетевой · Streamable HTTP` → `calculate_gcs` → `4`, `5`, `6` → `15 баллов`.
 3. `Внешний · PubMed MCP из Glama` → `pubmed_search_articles` → запрос `metformin chronic kidney disease`, `maxResults=5`, `summaryCount=3` → PMID, краткие сведения и ссылка PubMed.
 4. Откройте `JSON-RPC инспектор`: слева показан запрос `tools/call`, справа полный ответ удалённого сервера.
-5. Дополнительный режим `RxNorm + DailyMed` можно использовать для поиска конкретного лекарства и инструкции.
 
 ## Основное web-приложение
 

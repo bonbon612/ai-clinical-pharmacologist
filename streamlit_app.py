@@ -12,8 +12,7 @@ from clinical_mcp.client import call_tool, list_tools
 from clinical_mcp.sanitizer import default_for, sanitize
 
 st.set_page_config(page_title="MCP · Клинический фармаколог", page_icon="⚕", layout="wide")
-st.title("ИИ клинический фармаколог · MCP")
-st.caption("Калькуляторы и поиск лекарств. Без LLM.")
+st.caption("Клинические калькуляторы и поиск медицинских публикаций. Без LLM.")
 
 GLAMA_PUBMED_URL = "https://glama.ai/mcp/servers/cyanheads/pubmed-mcp-server"
 SOURCES = {
@@ -88,7 +87,12 @@ preferred_index = next(
     (index for index, label in enumerate(label_list) if labels[label].get("name") == preferred),
     0,
 )
-selected_label = st.selectbox("Инструмент", label_list, index=preferred_index)
+selected_label = st.selectbox(
+    "Инструмент",
+    label_list,
+    index=preferred_index,
+    help="Откройте список и начните вводить русское или латинское название для фильтрации.",
+)
 tool = labels[selected_label]
 schema = tool.get("inputSchema") or tool.get("input_schema") or {"type": "object", "properties": {}}
 

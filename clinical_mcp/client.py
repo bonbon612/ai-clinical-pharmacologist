@@ -9,8 +9,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
 
 from mcp import StdioServerParameters
 from mcp.client import Client
@@ -40,9 +38,6 @@ def _server(source: str, network_url: str):
 
 async def list_tools(source: str, network_url: str) -> tuple[list[dict], Exchange]:
     request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
-    if source == "evidence":
-        response = await _evidence_rpc(network_url, request)
-        return response.get("result", {}).get("tools", []), Exchange(request, response)
     cache_key = f"tools:{network_url}" if source == "remote" else ""
     if cache_key and (cached := _cache_get(cache_key)) is not None:
         return cached
@@ -57,14 +52,6 @@ async def list_tools(source: str, network_url: str) -> tuple[list[dict], Exchang
 async def call_tool(source: str, network_url: str, name: str, arguments: dict) -> tuple[dict, Exchange]:
     request = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                "params": {"name": name, "arguments": arguments}}
-    if source == "evidence":
-        response = await _evidence_rpc(network_url, request)
-        result = response.get("result", {})
-        if response.get("error"):
-            raise RuntimeError(response["error"].get("message", "JSON-RPC error"))
-        if result.get("isError") or result.get("is_error"):
-            raise RuntimeError(_content_text(result) or "MCP tool error")
-        return _structured(result), Exchange(request, response)
     cache_key = ""
     if source == "remote":
         cache_key = f"call:{network_url}:{name}:{json.dumps(arguments, ensure_ascii=False, sort_keys=True)}"
@@ -109,18 +96,6 @@ def _cache_get(key: str):
 
 def _cache_put(key: str, value: Any) -> None:
     _REMOTE_CACHE[key] = (time.monotonic(), value)
-
-
-async def _evidence_rpc(url: str, payload: dict) -> dict:
-    def send() -> dict:
-        headers = {"Content-Type": "application/json", "Accept": "application/json"}
-        req = Request(url, data=json.dumps(payload).encode("utf-8"), method="POST", headers=headers)
-        try:
-            with urlopen(req, timeout=12) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except (HTTPError, URLError, TimeoutError) as exc:
-            raise RuntimeError(f"Локальный провайдер RxNorm/DailyMed недоступен: {exc}") from exc
-    return await asyncio.to_thread(send)
 
 
 def _structured(result: dict) -> dict:
