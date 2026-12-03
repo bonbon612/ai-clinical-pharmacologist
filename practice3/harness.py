@@ -11,6 +11,7 @@ from mcp import StdioServerParameters
 from mcp.client import Client
 
 from . import skill_loader
+from .egfr_request import is_calculation_request, parse_calculation_request
 from .index import search
 from .model import select_fragments
 from .pubmed_query import DRUGS, qualifiers_in, terms_in
@@ -18,12 +19,6 @@ from .pubmed_query import DRUGS, qualifiers_in, terms_in
 POLICY = Path(__file__).with_name("policy.json")
 TRACE_DIR = Path(__file__).resolve().parents[1] / "data" / "traces"
 MAX_STEPS = 12
-
-
-def is_calculation_request(question):
-    """Recognize an explicit chat command, without taking parameters from text."""
-    normalized = " ".join(question.casefold().split()).rstrip(".!?")
-    return bool(re.fullmatch(r"рассчитай(?:те)? (?:учебную )?р?скф", normalized))
 
 
 def schema(**properties):
@@ -80,6 +75,7 @@ class Harness:
         self.policy = json.loads(POLICY.read_text(encoding="utf-8"))
         self.step = 0
         self.hits = []
+        self.calculation_arguments = None
         self.calculation = None
         self.row = None
 
@@ -126,11 +122,13 @@ class Harness:
         self.record(name, safe, summary)
         return value
 
-    def calculate(self, demo):
+    def calculate(self, arguments):
         """Run the two MCP steps for an approved calculation in the chat."""
+        self.calculation_arguments = arguments
         self.calculation = yield from self.turn(
-            "calculate_egfr", demo,
-            lambda **args: asyncio.run(asyncio.wait_for(self.mcp("calculate_egfr", args), timeout=12)), demo,
+            "calculate_egfr", arguments,
+            lambda **args: asyncio.run(asyncio.wait_for(self.mcp("calculate_egfr", args), timeout=12)),
+            arguments,
         )
         value = self.calculation["value"]
         self.row = yield from self.turn(
@@ -143,7 +141,7 @@ class Harness:
         self.record(stop.tool, stop=str(stop))
         return {"answer": [], "citations": [], "stop": {"step": stop.tool, "reason": str(stop)}}
 
-    def run(self, question, minimum, demo=None):
+    def run(self, question, minimum):
         """One question per run. Only approved calculations enter the MCP path."""
         try:
             # Load level 1 and read level 2 only for the two fixed workflow steps.
@@ -158,11 +156,16 @@ class Harness:
             if scope["reason"]:
                 raise Stop("scope", scope["reason"])
             if is_calculation_request(question):
-                if demo is None:
-                    raise Stop("calculate_egfr", "Для расчёта нужны параметры калькулятора")
+                try:
+                    arguments = parse_calculation_request(question)
+                    validate(arguments, REGISTRY["calculate_egfr"])
+                except ValueError as exc:
+                    raise Stop("calculate_egfr", str(exc)) from exc
+                except ValidationError as exc:
+                    raise Stop("calculate_egfr", "Допустимый возраст — от 18 до 120 лет, креатинин — от 0,2 до 20 мг/дл.") from exc
                 # The explicit command enters MCP directly. A local calculation
                 # neither searches the corpus nor sends its inputs to the model.
-                yield from self.calculate(demo)
+                yield from self.calculate(arguments)
                 return {"answer": [], "citations": [], "stop": None}
             self.hits = yield from self.turn("search", {"question": question, "minimum": minimum}, search,
                                              {"minimum": minimum})

@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 from mcp.client import Client
 
 from practice3 import harness, skill_loader
+from practice3.egfr_request import EXAMPLE
 from practice3.mcp_server import server
 from practice3.pubmed_client import search_publications
 from practice3.pubmed_query import build_pubmed_query
@@ -64,9 +65,10 @@ class WorkflowTests(unittest.TestCase):
             return await harness.call_mcp(name, arguments)
 
         engine = harness.Harness("demo", model=lambda *_: self.fail("Модель вызвана для расчёта"), mcp=call)
-        pending = engine.run("Рассчитай учебную рСКФ", 0.12, {"age": 67, "sex": "male", "creatinine": 1.5})
+        pending = engine.run(EXAMPLE, 0.12)
         self.assertEqual(next(pending), "calculate_egfr")
         self.assertEqual(calls, [])
+        self.assertEqual(engine.calculation_arguments, {"age": 67, "sex": "male", "creatinine": 1.5})
         self.assertIsNone(finish(pending, True)["stop"])
         self.assertEqual(calls, ["calculate_egfr", "lookup_row"])
         self.assertEqual(engine.row["code"], "EGFR-04")
@@ -75,6 +77,20 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("search", {row["tool"] for row in rows})
         self.assertEqual(engine.calculation["value"], 50.7)
         self.assertTrue(any(row["tool"] == "lookup_row" and row["result"]["row_code"] == "EGFR-04" for row in rows))
+
+    def test_missing_invalid_or_duplicate_calculator_fields_stop_without_mcp(self):
+        examples = (
+            ("Рассчитай учебную рСКФ", "Укажите возраст"),
+            ("Рассчитай рСКФ: пол женский; креатинин 1,5; возраст 140", "от 18 до 120"),
+            ("Рассчитай рСКФ: возраст 67, пол мужской, креатинин 90 мкмоль/л", "мг/дл"),
+            ("Рассчитай рСКФ: возраст 67; пол мужской; возраст 68; креатинин 1.5", "указано дважды"),
+        )
+        for question, reason in examples:
+            with self.subTest(question=question):
+                engine = harness.Harness("bad-calculation", mcp=lambda *_: self.fail("MCP вызван при неверном вводе"))
+                result = finish(engine.run(question, 0.12))
+                self.assertEqual(result["stop"]["step"], "calculate_egfr")
+                self.assertIn(reason, result["stop"]["reason"])
 
     def test_generic_fragment_cannot_answer_about_drug_missing_from_corpus(self):
         engine = harness.Harness("test", model=lambda *_: self.fail("Нет источника про этот препарат"))

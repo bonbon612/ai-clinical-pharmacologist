@@ -1,11 +1,11 @@
 """Streamlit entry point for the final part of the clinical pharmacology project."""
 import asyncio
 import uuid
-from html import escape
 
 import streamlit as st
 
-from practice3.harness import Harness, call_mcp, is_calculation_request
+from practice3.egfr_request import is_calculation_request
+from practice3.harness import Harness
 from practice3.pubmed_client import search_publications
 from practice3.pubmed_query import build_pubmed_query
 
@@ -23,40 +23,10 @@ if "reference_session" not in state:
     state.result = None
 state.setdefault("pubmed_results", None)
 state.setdefault("pubmed_error", False)
-state.setdefault("calculator_result", None)
-state.setdefault("calculator_error", None)
 
 with st.sidebar:
     st.subheader("Поиск по базе")
     minimum = st.slider("Минимальное сходство", 0.0, 1.0, 0.12, 0.01)
-    st.divider()
-    with st.container(border=True):
-        st.subheader("Калькулятор рСКФ")
-        demo = {
-            "age": st.number_input("Возраст, лет", 18, 120, 67),
-            "sex": st.selectbox("Пол", ["male", "female"],
-                                format_func={"male": "Мужской", "female": "Женский"}.get),
-            "creatinine": st.number_input("Креатинин, мг/дл", 0.2, 20.0, 1.5, 0.1),
-        }
-        if st.button("Сделать расчёт"):
-            state.calculator_result = state.calculator_error = None
-            try:
-                # The button submits only the standalone calculator, independent of chat.
-                value = asyncio.run(asyncio.wait_for(call_mcp("calculate_egfr", demo), timeout=12))
-                state.calculator_result = (demo.copy(), value)
-            except Exception:
-                state.calculator_error = demo.copy()
-        if state.calculator_result and state.calculator_result[0] == demo:
-            value = state.calculator_result[1]
-            display_value = f"{value['value']:.1f}".replace(".", ",")
-            unit = escape(value["unit"])
-            st.html(
-                '<div style="container-type:inline-size">'
-                '<p style="font-size:clamp(0.75rem, 6cqi, 1rem); white-space:nowrap; margin:0">'
-                f"<strong>рСКФ: {display_value} {unit}</strong></p></div>"
-            )
-        if state.calculator_error == demo:
-            st.error("Не удалось рассчитать рСКФ. Попробуйте ещё раз.")
 
 
 def advance(approved=None):
@@ -82,17 +52,22 @@ def advance(approved=None):
                 )))
 
 
-if question := st.chat_input("Задайте справочный вопрос", disabled=bool(state.waiting)):
+if question := st.chat_input("Задайте вопрос или напишите «Рассчитай учебную рСКФ»", disabled=bool(state.waiting)):
     state.history.append(("user", question))
     state.result = None
     state.pubmed_results = None
     state.pubmed_error = False
     state.harness = Harness(state.reference_session)
-    state.pending = state.harness.run(question, minimum, demo if is_calculation_request(question) else None)
+    state.pending = state.harness.run(question, minimum)
     advance()
 
 if state.waiting:
     st.warning(f"Шаг {state.waiting} приостановлен. Требуется подтверждение расчёта.")
+    if state.waiting == "calculate_egfr":
+        args = state.harness.calculation_arguments
+        sex = "мужской" if args["sex"] == "male" else "женский"
+        creatinine = str(args["creatinine"]).replace(".", ",")
+        st.caption(f"Возраст: {args['age']} лет · Пол: {sex} · Креатинин: {creatinine} мг/дл")
     yes, no = st.columns(2)
     if yes.button("Подтвердить расчёт"):
         advance(True)
