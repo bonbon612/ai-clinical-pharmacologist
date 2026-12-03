@@ -15,7 +15,8 @@ from .drug_label_request import is_label_request, normalize_drug_spelling, parse
 from .egfr_request import is_calculation_request, parse_calculation_request
 from .index import search
 from .model import answer_schema, generate_answer
-from .pubmed_query import DRUGS, qualifiers_in, terms_in
+from .pubmed_client import search_publications
+from .pubmed_query import DRUGS, build_pubmed_query, qualifiers_in, terms_in
 
 POLICY = Path(__file__).with_name("policy.json")
 TRACE_DIR = Path(__file__).resolve().parents[1] / "data" / "traces"
@@ -35,6 +36,7 @@ REGISTRY = {
     "read_skill": schema(name=STRING),
     "scope": schema(question=STRING, label_request={"type": "boolean"}),
     "search": schema(question=STRING, minimum=NUMBER),
+    "search_pubmed": schema(query=STRING),
     "generate_answer": schema(question=STRING, ids=IDS),
     "check_citations": schema(answer=STRING, allowed_ids=IDS),
     "calculate_egfr": schema(age={"type": "integer", "minimum": 18, "maximum": 120},
@@ -72,11 +74,12 @@ class Stop(RuntimeError):
 
 
 class Harness:
-    def __init__(self, session, model=generate_answer, mcp=call_mcp):
+    def __init__(self, session, model=generate_answer, mcp=call_mcp, pubmed_search=None):
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", session):
             raise ValueError("Некорректный ID сеанса")
         self.trace = TRACE_DIR / f"practice3-{session}.jsonl"
         self.model, self.mcp = model, mcp
+        self.pubmed_search = pubmed_search if pubmed_search is not None else search_publications
         self.policy = json.loads(POLICY.read_text(encoding="utf-8"))
         self.step = 0
         self.hits = []
@@ -84,6 +87,10 @@ class Harness:
         self.calculation = None
         self.drug_label_arguments = None
         self.drug_label = None
+        self.publication_query = None
+        self.publications = None
+        self.publication_error = False
+        self.publication_reads = []
 
     def record(self, tool, args=None, result=None, stop=None):
         self.trace.parent.mkdir(parents=True, exist_ok=True)
@@ -106,9 +113,9 @@ class Harness:
             self.record(name, safe, stop="Ожидается подтверждение")
             if not (yield name):
                 raise Stop(name, "Действие отклонено")
-            self.step += 1
-            if self.step > MAX_STEPS:
+            if self.step >= MAX_STEPS:
                 raise Stop(name, "Достигнут лимит шагов")
+            self.step += 1
         elif policy != "allow":
             raise Stop(name, "Действие запрещено")
         try:
@@ -116,12 +123,16 @@ class Harness:
         except Exception as exc:
             if name == "find_drug_label":
                 raise Stop(name, "Поиск инструкций временно недоступен. Проверьте Node.js и доступ к RxNorm и DailyMed.") from exc
+            if name == "search_pubmed":
+                raise Stop(name, "Поиск PubMed временно недоступен") from exc
             raise Stop(name, "Шаг завершился ошибкой. Проверьте доступность локальной модели и MCP.") from exc
         summary = after_external_read(value)
         if name == "calculate_egfr":
             summary["value"] = float(value["value"])
         elif name == "check_citations":
             summary["ok"] = bool(value["ok"])
+        elif name == "search_pubmed":
+            summary.update(total=value[0], shown=len(value[1]), reads=self.publication_reads)
         elif name == "find_drug_label":
             # Keep source text and raw search input out of the trace.
             summary["status"] = value["status"]
@@ -138,13 +149,30 @@ class Harness:
         self.calculation = yield from self.turn(
             "calculate_egfr", arguments,
             lambda **args: asyncio.run(asyncio.wait_for(self.mcp("calculate_egfr", args), timeout=12)),
-            arguments,
+            {"fields": sorted(arguments)},
         )
 
     def stopped(self, stop):
-        self.step += 1
+        self.step = min(self.step + 1, MAX_STEPS)
         self.record(stop.tool, stop=str(stop))
         return {"answer": [], "citations": [], "stop": {"step": stop.tool, "reason": str(stop)}}
+
+    def search_sources(self, question):
+        """Find publications separately from the answer when the corpus has no evidence."""
+        self.publication_query = build_pubmed_query(question)
+        if self.publication_query is None:
+            return
+        try:
+            self.publications = yield from self.turn(
+                "search_pubmed", {"query": self.publication_query},
+                lambda query: asyncio.run(self.pubmed_search(
+                    query, on_read=lambda result: self.publication_reads.append(after_external_read(result)),
+                )),
+                {"query": self.publication_query},
+            )
+        except Stop as stop:
+            self.publication_error = True
+            self.record(stop.tool, stop=str(stop))
 
     def run(self, question, minimum, *, label_product=None, on_hits=None):
         """Run one question or an instruction lookup selected for that question."""
@@ -203,6 +231,7 @@ class Harness:
                 if row["current"] and required <= covered:
                     current[row["id"]] = row
             if not current:
+                yield from self.search_sources(question)
                 raise Stop("search", "Нет в базе")
             generated = yield from self.turn(
                 "generate_answer", {"question": question, "ids": list(current)},
@@ -215,6 +244,7 @@ class Harness:
                 raise Stop("generate_answer", "Модель нарушила формат ответа или ссылок")
             paragraphs = generated["paragraphs"]
             if not paragraphs:
+                yield from self.search_sources(question)
                 raise Stop("generate_answer", "Нет в базе")
             if any(not row["text"].strip() or re.search(r"[\d\[\]]", row["text"]) for row in paragraphs):
                 raise Stop("generate_answer", "Ответ модели содержит числа или нарушает формат")

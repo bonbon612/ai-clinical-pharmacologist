@@ -11,20 +11,25 @@ NON_DIALYSIS_TITLES = '"non-dialysis"[ti] OR nondialysis[ti] OR "not on dialysis
 # Each expression recognizes a concept locally. Only the fixed right-hand
 # strings may be sent over the network, never any matched user substring.
 DRUGS = (
-    (r"метформин\w*|metformin|глюкофаж\w*", 'metformin[tiab] OR Metformin[mh]'),
+    (r"метформин\w*|metformin|глюкофаж\w*|glucophage", 'metformin[tiab] OR Metformin[mh]'),
     (r"глифлозин\w*|sglt[- ]?2|инглт[- ]?2|ин глт[- ]?2|глюкозо.натриев\w* котранспортер\w*",
      '"SGLT2 inhibitor*"[tiab] OR "SGLT-2 inhibitor*"[tiab] OR gliflozin*[tiab]'),
-    (r"дапаглифлозин\w*|dapagliflozin|форсиг\w*", 'dapagliflozin[tiab]'),
-    (r"эмпаглифлозин\w*|empagliflozin|джардинс\w*", 'empagliflozin[tiab]'),
+    (r"дапаглифлозин\w*|dapagliflozin|форсиг\w*|farxiga|forxiga", 'dapagliflozin[tiab]'),
+    (r"эмпаглифлозин\w*|empagliflozin|джардинс\w*|jardiance", 'empagliflozin[tiab]'),
     (r"нпвс|нпвп|нсаид|nsaids?|нестероидн\w* противовоспалительн\w*",
      '"Anti-Inflammatory Agents, Non-Steroidal"[mh] OR NSAID*[tiab]'),
     (r"ибупрофен\w*|ibuprofen|нурофен\w*", 'ibuprofen[tiab] OR Ibuprofen[mh]'),
     (r"парацетамол\w*|paracetamol|acetaminophen", 'acetaminophen[tiab] OR paracetamol[tiab]'),
     (r"варфарин\w*|warfarin", 'warfarin[tiab] OR Warfarin[mh]'),
-    (r"апиксабан\w*|apixaban|эликвис\w*", 'apixaban[tiab]'),
+    (r"апиксабан\w*|apixaban|эликвис\w*|eliquis", 'apixaban[tiab]'),
     (r"антикоагулянт\w*|anticoagulant\w*", 'anticoagulant*[tiab] OR Anticoagulants[mh]'),
     (r"финеренон\w*|finerenone", 'finerenone[tiab]'),
     (r"семаглутид\w*|semaglutide", 'semaglutide[tiab]'),
+    (r"аспирин\w*|aspirin", 'aspirin[tiab] OR Aspirin[mh]'),
+    (r"амоксициллин\w*|amoxicillin", 'amoxicillin[tiab] OR Amoxicillin[mh]'),
+    (r"омепразол\w*|omeprazole", 'omeprazole[tiab] OR Omeprazole[mh]'),
+    (r"аторвастатин\w*|atorvastatin", 'atorvastatin[tiab]'),
+    (r"лозартан\w*|losartan", 'losartan[tiab] OR Losartan[mh]'),
     (r"гпп[- ]?1|glp[- ]?1", '"GLP-1 receptor agonist*"[tiab] OR "glucagon-like peptide 1 receptor agonist*"[tiab]'),
 )
 

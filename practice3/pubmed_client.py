@@ -9,12 +9,14 @@ DEFAULT_URL = "https://pubmed.caseyjhand.com/mcp"
 LIMIT = 5
 
 
-async def search_publications(query):
+async def search_publications(query, *, on_read=None):
     url = os.getenv("MCP_REMOTE_URL", DEFAULT_URL)
     result, _ = await asyncio.wait_for(call_tool(
         "remote", url, "pubmed_search_articles",
         {"query": query, "sort": "relevance", "maxResults": LIMIT, "summaryCount": LIMIT},
     ), timeout=12)
+    if on_read:
+        on_read(result)
     total, ids = result.get("totalCount"), result.get("pmids")
     if type(total) is not int or total < 0 or not isinstance(ids, list):
         raise RuntimeError("Некорректный ответ PubMed MCP")
@@ -30,6 +32,8 @@ async def search_publications(query):
         details, _ = await asyncio.wait_for(call_tool(
             "remote", url, "pubmed_fetch_articles", {"pmids": pmids, "includeMesh": False},
         ), timeout=12)
+        if on_read:
+            on_read(details)
         articles = {item["pmid"]: item for item in details.get("articles", [])}
     except (TimeoutError, RuntimeError, TypeError, KeyError):
         articles = {}

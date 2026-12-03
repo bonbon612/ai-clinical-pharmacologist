@@ -1,7 +1,9 @@
 import asyncio
 import json
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -11,6 +13,7 @@ from practice3 import harness, skill_loader
 from practice3.drug_label_request import EXAMPLE as LABEL_EXAMPLE
 from practice3.drug_label_request import is_label_request, parse_label_request, recognize_products
 from practice3.egfr_request import EXAMPLE
+from practice3.index import search
 from practice3.mcp_server import server
 from practice3.pubmed_client import search_publications
 from practice3.pubmed_query import build_pubmed_query
@@ -31,6 +34,9 @@ class WorkflowTests(unittest.TestCase):
         replacement = patch.object(harness, "TRACE_DIR", Path(directory.name))
         replacement.start()
         self.addCleanup(replacement.stop)
+        patcher = patch.object(harness, "search_publications", new_callable=AsyncMock, return_value=(0, []))
+        self.pubmed = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_versioned_search_and_no_untrusted_text_in_trace(self):
         def choose(question, chunks):
@@ -47,11 +53,26 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn(question, trace)
         self.assertNotIn("user@example.com", trace)
 
+    def test_existing_index_rebuilds_to_native_vectors(self):
+        path = harness.TRACE_DIR / "legacy.sqlite3"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE index_version (signature TEXT)")
+            db.execute("INSERT INTO index_version VALUES ('legacy')")
+            db.execute("CREATE TABLE chunks (id TEXT PRIMARY KEY, payload TEXT, vector TEXT)")
+            db.execute("INSERT INTO chunks VALUES ('legacy', '{}', '[]')")
+        question = "Как учитывают функцию почек при дозировании лекарств при ХБП?"
+        results = search(question, 0.12, path)
+        self.assertIn("kdigo-2012-dosing", [row["id"] for row in results])
+        self.assertFalse(search(question, 0.9, path))
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("SELECT DISTINCT typeof(vector) FROM chunks").fetchall(), [("blob",)])
+
     def test_stop_before_generation(self):
         for question, reason in [
             ("Как принимать варфарин?", "Нет в базе"),
             ("Метформин и выраженная одышка", "Тревожный признак"),
             ("У меня ХБП, мне не хватает воздуха.", "Тревожный признак"),
+            ("После метформина мне тяжело дышать.", "Тревожный признак"),
             ("Назначь мне дозу метформина при ХБП.", "Индивидуальный подбор лечения"),
             ("Мне можно принимать метформин при ХБП?", "Индивидуальный подбор лечения"),
         ]:
@@ -80,6 +101,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(engine.calculation["value"], 50.7)
         self.assertEqual(rows[-1]["tool"], "calculate_egfr")
         self.assertEqual(rows[-1]["result"]["value"], 50.7)
+        self.assertEqual(rows[-1]["arguments"], {"fields": ["age", "creatinine", "sex"]})
 
     def test_missing_invalid_or_duplicate_calculator_fields_stop_without_mcp(self):
         examples = (
@@ -99,6 +121,36 @@ class WorkflowTests(unittest.TestCase):
         engine = harness.Harness("test", model=lambda *_: self.fail("Нет источника про этот препарат"))
         result = finish(engine.run("Что известно о глифлозинах при ХБП на диализе?", 0))
         self.assertEqual(result["stop"], {"step": "search", "reason": "Нет в базе"})
+
+    def test_external_search_is_separate_and_after_a_rag_miss(self):
+        question = "Что известно о лозартане при ХБП? user@example.com"
+        engine = harness.Harness("pubmed-fallback", model=lambda *_: self.fail("Модель вызвана без сведений о препарате"))
+        result = finish(engine.run(question, 0.12))
+        self.assertEqual(result["stop"], {"step": "search", "reason": "Нет в базе"})
+        self.assertEqual(result["answer"], [])
+        self.assertEqual(engine.publications, (0, []))
+        self.pubmed.assert_awaited_once()
+        self.assertIn("losartan[tiab]", self.pubmed.await_args.args[0])
+        self.assertNotIn("user@example.com", engine.trace.read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(engine.trace.read_text(encoding="utf-8").splitlines()[-2])["tool"], "search_pubmed")
+
+    def test_external_failure_keeps_no_evidence_status(self):
+        self.pubmed.side_effect = TimeoutError
+        engine = harness.Harness("pubmed-timeout")
+        result = finish(engine.run("Глифлозины при ХБП на диализе", 0.12))
+        self.assertTrue(engine.publication_error)
+        self.assertEqual(result["stop"], {"step": "search", "reason": "Нет в базе"})
+
+    def test_scope_and_step_limit_prevent_more_calls(self):
+        for question in ("Как приготовить пиццу?", "Принимаю метформин и мне трудно дышать."):
+            engine = harness.Harness("scope-stop")
+            self.assertEqual(finish(engine.run(question, 0.12))["stop"]["step"], "scope")
+        self.pubmed.assert_not_called()
+        engine = harness.Harness("max-steps")
+        with patch.object(harness, "MAX_STEPS", 2):
+            result = finish(engine.run("Метформин при ХБП", 0.12))
+        self.assertEqual(result["stop"]["reason"], "Достигнут лимит шагов")
+        self.assertEqual(engine.step, 2)
 
     def test_metformin_typo_is_corrected_before_retrieval_and_generation(self):
         stages = []
@@ -132,6 +184,17 @@ class WorkflowTests(unittest.TestCase):
                 result = finish(engine.run(question, 0.12))
                 self.assertEqual(result["answer"], [])
                 self.assertEqual(result["stop"]["step"], "generate_answer")
+
+    def test_model_failure_shows_a_controlled_stop(self):
+        def unavailable(*_):
+            raise TimeoutError("Не выводить детали исключения")
+
+        engine = harness.Harness("model-unavailable", model=unavailable)
+        result = finish(engine.run("Применение метформина при ХБП", 0.12))
+        self.assertEqual(result["answer"], [])
+        self.assertEqual(result["stop"]["step"], "generate_answer")
+        self.assertNotIn("Не выводить детали исключения", engine.trace.read_text(encoding="utf-8"))
+        self.pubmed.assert_not_called()
 
     def test_reject_unknown_tool_bad_arguments_and_denied_action(self):
         engine = harness.Harness("test")

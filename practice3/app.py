@@ -1,5 +1,4 @@
 """Streamlit entry point for the final part of the clinical pharmacology project."""
-import asyncio
 import uuid
 
 import streamlit as st
@@ -7,8 +6,6 @@ import streamlit as st
 from practice3.egfr_request import is_calculation_request
 from practice3.drug_label_request import is_label_request, recognize_products
 from practice3.harness import Harness
-from practice3.pubmed_client import search_publications
-from practice3.pubmed_query import build_pubmed_query
 
 st.set_page_config(page_title="Лекарства при ХБП")
 st.title("Справочный чат по применению лекарств при хронической болезни почек")
@@ -22,8 +19,7 @@ if "reference_session" not in state:
     state.pending = None
     state.waiting = None
     state.result = None
-state.setdefault("pubmed_results", None)
-state.setdefault("pubmed_error", False)
+state.setdefault("reference_publications", (None, None, False))
 state.setdefault("label_lookup", False)
 state.setdefault("reference_result", state.result)
 state.setdefault("reference_hits", state.harness.hits if state.harness else [])
@@ -59,6 +55,9 @@ def advance(approved=None):
             if not state.label_lookup:
                 state.reference_result = state.result
                 state.reference_hits = state.harness.hits
+                state.reference_publications = (
+                    state.harness.publication_query, state.harness.publications, state.harness.publication_error,
+                )
             state.waiting = state.pending = None
             if state.result["answer"]:
                 sources = {row["id"]: row for row in state.harness.hits}
@@ -80,8 +79,7 @@ def start(question, label_product=None):
     if not state.label_lookup:
         state.reference_result = None
         state.reference_hits = []
-        state.pubmed_results = None
-        state.pubmed_error = False
+        state.reference_publications = (None, None, False)
     state.harness = Harness(state.reference_session)
     state.pending = state.harness.run(question, minimum, label_product=label_product, on_hits=show_fragments)
     advance()
@@ -139,9 +137,15 @@ def show_drug_label(result):
     drug = result["drug"]
     st.text(f"{drug['name']} · RxCUI {drug['rxcui']}")
     st.caption(f"Найдено инструкций DailyMed: {result['total']}. Показано: {len(result['labels'])}.")
-    for label in result["labels"]:
-        st.text(f"{label['title']}\nSET ID {label['set_id']}")
-        st.link_button("Открыть инструкцию", f"https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid={label['set_id']}")
+    st.dataframe(
+        [
+            {"Название": label["title"], "SET ID": label["set_id"],
+             "DailyMed": f"https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid={label['set_id']}"}
+            for label in result["labels"]
+        ],
+        hide_index=True,
+        column_config={"DailyMed": st.column_config.LinkColumn(display_text="Открыть инструкцию")},
+    )
 
 
 last_user_index = max((index for index, (role, _) in enumerate(state.history) if role == "user"), default=-1)
@@ -165,29 +169,20 @@ if state.reference_result and state.reference_result["stop"]:
     stop = state.reference_result["stop"]
     st.warning(f"{stop['reason']} · Шаг {stop['step']}")
     if stop["reason"] == "Нет в базе" and stop["step"] in {"search", "generate_answer"}:
-        last_question = next(content for role, content in reversed(state.history) if role == "user")
-        query = build_pubmed_query(last_question)
+        query, results, unavailable = state.reference_publications
         if query is None:
             st.caption("Для поиска в PubMed уточните название препарата, группы или тему вопроса.")
         else:
-            with st.expander("Запрос, который будет отправлен в PubMed"):
+            with st.expander("Поисковый запрос PubMed"):
                 st.code(query, language=None, wrap_lines=True)
-            if st.button("Найти публикации в PubMed", disabled=bool(state.waiting)):
-                state.pubmed_results = None
-                state.pubmed_error = False
-                with st.spinner("Поиск публикаций…"):
-                    try:
-                        state.pubmed_results = asyncio.run(search_publications(query))
-                    except (TimeoutError, RuntimeError, TypeError, KeyError, ValueError):
-                        state.pubmed_error = True
-            if state.pubmed_error:
+            if unavailable:
                 st.warning("Поиск PubMed временно недоступен. Попробуйте позже.")
-            if state.pubmed_results is not None:
-                total, publications = state.pubmed_results
+            if results is not None:
+                total, publications = results
                 if total == 0:
                     st.info("Найдено 0 публикаций. Сформулируйте вопрос иначе — например, укажите название препарата или группы препаратов.")
                 else:
-                    st.caption(f"Найдено {total}. Показано {len(publications)} по релевантности.")
+                    st.caption(f"PubMed · Найдено {total}. Показано {len(publications)} по релевантности.")
                     for publication in publications:
                         st.text(publication["title"])
                         types = ", ".join(publication["types"]) or "Тип не указан"
@@ -205,7 +200,8 @@ if state.harness:
                 if product_actions.button(f"Открыть инструкцию · {product_description(product)}", key=f"instruction-{index}"):
                     start(question, label_product=product)
                     st.rerun()
-        show_fragments(state.reference_hits)
+        if not stop or stop["step"] != "scope":
+            show_fragments(state.reference_hits)
     with st.expander("Трасса JSONL"):
         if harness.trace.exists():
             st.code(harness.trace.read_text(encoding="utf-8"), language="json")

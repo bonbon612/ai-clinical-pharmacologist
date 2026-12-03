@@ -4,17 +4,31 @@ import json
 import math
 import re
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
+
+import sqlite_vec
 
 ROOT = Path(__file__).parent
 DOCUMENTS = ROOT / "corpus" / "documents.json"
 INDEX = ROOT.parent / "data" / "practice3.sqlite3"
+DIMENSIONS = 512
+
+
+@contextmanager
+def vector_db(path):
+    with closing(sqlite3.connect(path)) as db, db:
+        db.enable_load_extension(True)
+        try:
+            sqlite_vec.load(db)
+        finally:
+            db.enable_load_extension(False)
+        yield db
 
 
 def embed(text):
     """Hash word prefixes to unit vectors, allowing common Russian inflections."""
-    vector = [0.0] * 512
+    vector = [0.0] * DIMENSIONS
     for word in re.findall(r"[a-zа-я0-9]+", text.lower().replace("ё", "е")):
         if len(word) <= 2:
             continue
@@ -28,10 +42,9 @@ def embed(text):
 def build_index(path=INDEX):
     """Turn each document section into a versioned chunk with a stable ID."""
     raw = DOCUMENTS.read_bytes()
-    signature = hashlib.sha256(raw + b"hash-prefix-v1").hexdigest()
+    signature = hashlib.sha256(raw + b"hash-prefix-v2-sqlite-vec").hexdigest()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute("CREATE TABLE IF NOT EXISTS chunks (id TEXT PRIMARY KEY, payload TEXT, vector TEXT)")
+    with vector_db(path) as db:
         db.execute("CREATE TABLE IF NOT EXISTS index_version (signature TEXT)")
         if db.execute("SELECT signature FROM index_version").fetchone() == (signature,):
             return
@@ -40,14 +53,21 @@ def build_index(path=INDEX):
         db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT signature FROM index_version").fetchone() == (signature,):
             return
-        db.execute("DELETE FROM chunks")
+        # This table is a cache rebuilt entirely from the versioned corpus.
+        db.execute("DROP TABLE IF EXISTS chunks")
+        db.execute(f"""CREATE TABLE chunks (
+            id TEXT PRIMARY KEY,
+            payload TEXT NOT NULL,
+            vector BLOB NOT NULL CHECK (typeof(vector) = 'blob' AND vec_length(vector) = {DIMENSIONS})
+        )""")
         db.execute("DELETE FROM index_version")
         for document in json.loads(raw):
             fields = {k: document[k] for k in ("source", "version", "url", "current")}
             for section in document["sections"]:
                 chunk = {**fields, **section, "id": f"{document['id']}-{section['id']}"}
                 vector = embed(f"{section['heading']} {section['aliases']} {section['text']}")
-                db.execute("INSERT INTO chunks VALUES (?, ?, ?)", (chunk["id"], json.dumps(chunk), json.dumps(vector)))
+                db.execute("INSERT INTO chunks VALUES (?, ?, ?)",
+                           (chunk["id"], json.dumps(chunk), sqlite_vec.serialize_float32(vector)))
         db.execute("INSERT INTO index_version VALUES (?)", (signature,))
 
 
@@ -55,10 +75,16 @@ def search(question, minimum, path=INDEX):
     """Rank chunks by cosine similarity, retaining historical hits for inspection."""
     build_index(path)
     vector = embed(question)
-    results = []
-    with closing(sqlite3.connect(path)) as db:
-        for payload, stored in db.execute("SELECT payload, vector FROM chunks"):
-            score = sum(a * b for a, b in zip(vector, json.loads(stored)))
-            if score >= minimum:
-                results.append({**json.loads(payload), "similarity": round(score, 4)})
-    return sorted(results, key=lambda row: (-row["similarity"], row["id"]))
+    if not any(vector):
+        return []
+    with vector_db(path) as db:
+        matches = db.execute("""
+            WITH ranked AS (
+                SELECT id, payload, 1.0 - vec_distance_cosine(vector, :vector) AS similarity
+                FROM chunks
+            )
+            SELECT payload, similarity FROM ranked
+            WHERE similarity >= :minimum
+            ORDER BY similarity DESC, id
+        """, {"vector": sqlite_vec.serialize_float32(vector), "minimum": minimum})
+        return [{**json.loads(payload), "similarity": round(score, 4)} for payload, score in matches]
