@@ -23,11 +23,13 @@ state.setdefault("reference_harness", None)
 state.setdefault("label_lookup", False)
 state.setdefault("reference_result", state.result)
 state.setdefault("reference_hits", state.harness.hits if state.harness else [])
+state.setdefault("question_number", 0)
 
 with st.sidebar:
     st.subheader("Поиск по базе")
     minimum = st.slider("Минимальное сходство", 0.0, 1.0, 0.12, 0.01)
 
+prompt_area = st.container()
 before_fragments = st.container()
 product_actions = st.container()
 fragments_view = st.empty()
@@ -35,7 +37,7 @@ after_fragments = st.container()
 
 
 def show_fragments(hits):
-    with fragments_view.container(), st.expander("Найденные фрагменты", expanded=True):
+    with fragments_view.container(), st.expander("Найденные фрагменты", key=f"fragments-{state.question_number}"):
         if not hits:
             st.caption("Фрагментов нет.")
         for item in hits:
@@ -83,9 +85,14 @@ def start(question, label_product=None):
     advance()
 
 
-if question := st.chat_input("Задайте вопрос, рассчитайте рСКФ или найдите инструкцию", disabled=bool(state.waiting)):
-    state.history.append(("user", question))
-    start(question)
+# An inline chat input avoids Streamlit's automatic scroll for pinned inputs.
+submitted_question = prompt_area.chat_input(
+    "Задайте вопрос, рассчитайте рСКФ или найдите инструкцию", disabled=bool(state.waiting),
+)
+if submitted_question:
+    state.question_number += 1
+    state.history.append(("user", submitted_question))
+    start(submitted_question)
 
 
 def product_description(args):
@@ -193,25 +200,26 @@ if state.reference_result and state.reference_result["stop"]:
         if query is None:
             st.caption("Для поиска в PubMed уточните название препарата, группы или тему вопроса.")
         else:
-            with st.expander("Поисковый запрос PubMed", expanded=True):
+            with st.expander("Поисковый запрос PubMed", key=f"pubmed-query-{state.question_number}"):
                 st.code(query, language=None, wrap_lines=True)
-            if reference.publications is None and st.button("Найти публикации в PubMed", disabled=bool(state.waiting)):
-                with st.spinner("Поиск публикаций…"):
-                    reference.search_sources()
-                st.rerun()
-            if reference.publication_error:
-                st.warning("Поиск PubMed временно недоступен. Попробуйте позже.")
-            if reference.publications is not None:
-                total, publications = reference.publications
-                if total == 0:
-                    st.info("Найдено 0 публикаций. Сформулируйте вопрос иначе — например, укажите название препарата или группы препаратов.")
-                else:
-                    st.caption(f"PubMed · Найдено {total}. Показано {len(publications)} по релевантности.")
-                    for publication in publications:
-                        st.text(publication["title"])
-                        types = ", ".join(publication["types"]) or "Тип не указан"
-                        st.caption(f"{publication['year'] or 'Год не указан'} · {types} · PMID {publication['pmid']}")
-                        st.link_button("Открыть в PubMed", publication["url"])
+            with st.expander("Публикации PubMed", key=f"pubmed-publications-{state.question_number}"):
+                if reference.publications is None and st.button("Найти публикации в PubMed", disabled=bool(state.waiting)):
+                    with st.spinner("Поиск публикаций…"):
+                        reference.search_sources()
+                    st.rerun()
+                if reference.publication_error:
+                    st.warning("Поиск PubMed временно недоступен. Попробуйте позже.")
+                if reference.publications is not None:
+                    total, publications = reference.publications
+                    if total == 0:
+                        st.info("Найдено 0 публикаций. Сформулируйте вопрос иначе — например, укажите название препарата или группы препаратов.")
+                    else:
+                        st.caption(f"PubMed · Найдено {total}. Показано {len(publications)} по релевантности.")
+                        for publication in publications:
+                            st.text(publication["title"])
+                            types = ", ".join(publication["types"]) or "Тип не указан"
+                            st.caption(f"{publication['year'] or 'Год не указан'} · {types} · PMID {publication['pmid']}")
+                            st.link_button("Открыть в PubMed", publication["url"])
 
 if state.harness:
     harness = state.harness
@@ -224,8 +232,8 @@ if state.harness:
                 if product_actions.button(f"Открыть инструкцию · {product_description(product)}", key=f"instruction-{index}"):
                     start(question, label_product=product)
                     st.rerun()
-        if not stop or stop["step"] != "scope":
+        if not submitted_question and (not stop or stop["step"] != "scope"):
             show_fragments(state.reference_hits)
-    with st.expander("Трасса JSONL"):
+    with st.expander("Трасса JSONL", key=f"trace-{state.question_number}"):
         if harness.trace.exists():
             st.code(harness.trace.read_text(encoding="utf-8"), language="json")
