@@ -8,6 +8,8 @@ from practice3.drug_label_request import is_label_request, recognize_products
 from practice3.harness import Harness
 
 st.set_page_config(page_title="Лекарства при ХБП")
+# Keep the viewport still when new messages move the browser's scroll anchor.
+st.html("<style>#stMain { overflow-anchor: none; }</style>")
 st.title("Справочный чат по применению лекарств при хронической болезни почек")
 st.info("Учебный справочник. Ответы не предназначены для решений о диагностике и лечении.")
 
@@ -29,7 +31,6 @@ with st.sidebar:
     st.subheader("Поиск по базе")
     minimum = st.slider("Минимальное сходство", 0.0, 1.0, 0.12, 0.01)
 
-prompt_area = st.container()
 before_fragments = st.container()
 product_actions = st.container()
 fragments_view = st.empty()
@@ -85,8 +86,8 @@ def start(question, label_product=None):
     advance()
 
 
-# An inline chat input avoids Streamlit's automatic scroll for pinned inputs.
-submitted_question = prompt_area.chat_input(
+# Use the explicit bottom container to pin the input without chat auto-scroll.
+submitted_question = st.bottom.chat_input(
     "Задайте вопрос, рассчитайте рСКФ или найдите инструкцию", disabled=bool(state.waiting),
 )
 if submitted_question:
