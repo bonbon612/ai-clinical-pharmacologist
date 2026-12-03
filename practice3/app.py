@@ -11,7 +11,7 @@ from practice3.pubmed_query import build_pubmed_query
 
 st.set_page_config(page_title="Лекарства при ХБП")
 st.title("Справочный чат по применению лекарств при хронической болезни почек")
-st.info("Учебный справочник. Используйте вымышленные данные. Ответы не предназначены для решений о диагностике и лечении.")
+st.info("Учебный справочник. Ответы не предназначены для решений о диагностике и лечении.")
 
 state = st.session_state
 if "reference_session" not in state:
