@@ -122,24 +122,35 @@ class WorkflowTests(unittest.TestCase):
         result = finish(engine.run("Что известно о глифлозинах при ХБП на диализе?", 0))
         self.assertEqual(result["stop"], {"step": "search", "reason": "Нет в базе"})
 
-    def test_external_search_is_separate_and_after_a_rag_miss(self):
+    def test_external_search_requires_a_manual_action_after_a_rag_miss(self):
         question = "Что известно о лозартане при ХБП? user@example.com"
         engine = harness.Harness("pubmed-fallback", model=lambda *_: self.fail("Модель вызвана без сведений о препарате"))
         result = finish(engine.run(question, 0.12))
         self.assertEqual(result["stop"], {"step": "search", "reason": "Нет в базе"})
         self.assertEqual(result["answer"], [])
+        self.assertIn("losartan[tiab]", engine.publication_query)
+        self.assertIsNone(engine.publications)
+        self.pubmed.assert_not_called()
+        engine.search_sources()
+        engine.search_sources()
         self.assertEqual(engine.publications, (0, []))
         self.pubmed.assert_awaited_once()
         self.assertIn("losartan[tiab]", self.pubmed.await_args.args[0])
         self.assertNotIn("user@example.com", engine.trace.read_text(encoding="utf-8"))
-        self.assertEqual(json.loads(engine.trace.read_text(encoding="utf-8").splitlines()[-2])["tool"], "search_pubmed")
+        self.assertEqual(json.loads(engine.trace.read_text(encoding="utf-8").splitlines()[-1])["tool"], "search_pubmed")
 
     def test_external_failure_keeps_no_evidence_status(self):
         self.pubmed.side_effect = TimeoutError
         engine = harness.Harness("pubmed-timeout")
         result = finish(engine.run("Глифлозины при ХБП на диализе", 0.12))
+        self.pubmed.assert_not_called()
+        engine.search_sources()
         self.assertTrue(engine.publication_error)
         self.assertEqual(result["stop"], {"step": "search", "reason": "Нет в базе"})
+        self.pubmed.side_effect = None
+        engine.search_sources()
+        self.assertFalse(engine.publication_error)
+        self.assertEqual(engine.publications, (0, []))
 
     def test_scope_and_step_limit_prevent_more_calls(self):
         for question in ("Как приготовить пиццу?", "Принимаю метформин и мне трудно дышать."):

@@ -179,19 +179,24 @@ class Harness:
         self.record(stop.tool, stop=str(stop))
         return {"answer": [], "citations": [], "stop": {"step": stop.tool, "reason": str(stop)}}
 
-    def search_sources(self, question):
-        """Find publications separately from the answer when the corpus has no evidence."""
-        self.publication_query = build_pubmed_query(question)
-        if self.publication_query is None:
+    def search_sources(self):
+        """Run the prepared PubMed query after the user presses the search button."""
+        if self.publication_query is None or self.publications is not None:
             return
+        self.publication_error = False
+        self.publication_reads.clear()
+        pending = self.turn(
+            "search_pubmed", {"query": self.publication_query},
+            lambda query: asyncio.run(self.pubmed_search(
+                query, on_read=lambda result: self.publication_reads.append(after_external_read(result)),
+            )),
+            {"query": self.publication_query},
+        )
         try:
-            self.publications = yield from self.turn(
-                "search_pubmed", {"query": self.publication_query},
-                lambda query: asyncio.run(self.pubmed_search(
-                    query, on_read=lambda result: self.publication_reads.append(after_external_read(result)),
-                )),
-                {"query": self.publication_query},
-            )
+            next(pending)
+            pending.send(True)
+        except StopIteration as finished:
+            self.publications = finished.value
         except Stop as stop:
             self.publication_error = True
             self.record(stop.tool, stop=str(stop))
@@ -248,7 +253,7 @@ class Harness:
                 if row["current"] and required <= covered:
                     current[row["id"]] = row
             if not current:
-                yield from self.search_sources(question)
+                self.publication_query = build_pubmed_query(question)
                 raise Stop("search", "Нет в базе")
             generated = yield from self.turn(
                 "generate_answer", {"question": question, "ids": list(current)},
@@ -261,7 +266,7 @@ class Harness:
                 raise Stop("generate_answer", "Модель нарушила формат ответа или ссылок")
             paragraphs = generated["paragraphs"]
             if not paragraphs:
-                yield from self.search_sources(question)
+                self.publication_query = build_pubmed_query(question)
                 raise Stop("generate_answer", "Нет в базе")
             if any(not row["text"].strip() or re.search(r"[\d\[\]]", row["text"]) for row in paragraphs):
                 raise Stop("generate_answer", "Ответ модели содержит числа или нарушает формат")

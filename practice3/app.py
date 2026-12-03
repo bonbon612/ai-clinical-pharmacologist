@@ -19,7 +19,7 @@ if "reference_session" not in state:
     state.pending = None
     state.waiting = None
     state.result = None
-state.setdefault("reference_publications", (None, None, False))
+state.setdefault("reference_harness", None)
 state.setdefault("label_lookup", False)
 state.setdefault("reference_result", state.result)
 state.setdefault("reference_hits", state.harness.hits if state.harness else [])
@@ -55,9 +55,7 @@ def advance(approved=None):
             if not state.label_lookup:
                 state.reference_result = state.result
                 state.reference_hits = state.harness.hits
-                state.reference_publications = (
-                    state.harness.publication_query, state.harness.publications, state.harness.publication_error,
-                )
+                state.reference_harness = state.harness
             state.waiting = state.pending = None
             if state.result["answer"]:
                 sources = {row["id"]: row for row in state.harness.hits}
@@ -79,7 +77,7 @@ def start(question, label_product=None):
     if not state.label_lookup:
         state.reference_result = None
         state.reference_hits = []
-        state.reference_publications = (None, None, False)
+        state.reference_harness = None
     state.harness = Harness(state.reference_session)
     state.pending = state.harness.run(question, minimum, label_product=label_product, on_hits=show_fragments)
     advance()
@@ -190,16 +188,21 @@ if state.reference_result and state.reference_result["stop"]:
     stop = state.reference_result["stop"]
     st.warning(f"{stop['reason']} · Шаг {stop['step']}")
     if stop["reason"] == "Нет в базе" and stop["step"] in {"search", "generate_answer"}:
-        query, results, unavailable = state.reference_publications
+        reference = state.reference_harness
+        query = reference.publication_query if reference else None
         if query is None:
             st.caption("Для поиска в PubMed уточните название препарата, группы или тему вопроса.")
         else:
-            with st.expander("Поисковый запрос PubMed"):
+            with st.expander("Поисковый запрос PubMed", expanded=True):
                 st.code(query, language=None, wrap_lines=True)
-            if unavailable:
+            if reference.publications is None and st.button("Найти публикации в PubMed", disabled=bool(state.waiting)):
+                with st.spinner("Поиск публикаций…"):
+                    reference.search_sources()
+                st.rerun()
+            if reference.publication_error:
                 st.warning("Поиск PubMed временно недоступен. Попробуйте позже.")
-            if results is not None:
-                total, publications = results
+            if reference.publications is not None:
+                total, publications = reference.publications
                 if total == 0:
                     st.info("Найдено 0 публикаций. Сформулируйте вопрос иначе — например, укажите название препарата или группы препаратов.")
                 else:
