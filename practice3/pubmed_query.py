@@ -1,6 +1,8 @@
 """Build PubMed queries exclusively from a local vocabulary."""
 import re
 
+from .drug_label_request import normalize_drug_spelling
+
 CKD = '"Renal Insufficiency, Chronic"[mh] OR "chronic kidney disease"[tiab] OR CKD[tiab]'
 ARTICLE_TYPES = 'guideline[pt] OR "practice guideline"[pt] OR systematic[sb] OR "meta-analysis"[pt]'
 DIALYSIS = 'dialysis[ti] OR hemodialysis[ti] OR haemodialysis[ti] OR "Renal Dialysis"[majr]'
@@ -72,6 +74,7 @@ def qualifiers_in(question):
 
 
 def build_pubmed_query(question):
+    question = normalize_drug_spelling(question)
     drugs = terms_in(question, DRUGS)
     topics = terms_in(question, TOPICS)
     if not (drugs or topics):

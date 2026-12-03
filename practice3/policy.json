@@ -1,6 +1,6 @@
 {
   "_default": "deny",
   "scan": "allow", "catalog": "allow", "read_skill": "allow",
-  "scope": "allow", "search": "allow", "select_fragments": "allow",
+  "scope": "allow", "search": "allow", "generate_answer": "allow",
   "check_citations": "allow", "calculate_egfr": "ask", "find_drug_label": "ask"
 }

@@ -54,9 +54,14 @@ def _strength(value):
     return float(value.replace(",", ".")) if value else None
 
 
+def normalize_drug_spelling(question):
+    """Correct a known spelling variant while preserving the Russian ending."""
+    return re.sub(r"\bметморфин(?=(?:ом|а|у|е)?\b)", "метформин", question, flags=re.I)
+
+
 def recognize_products(question):
     """Offer one lookup per known name and its adjacent product details."""
-    question = " ".join(question.casefold().replace("ё", "е").split())
+    question = " ".join(normalize_drug_spelling(question).casefold().replace("ё", "е").split())
     products = {}
     for match in DRUG_NAMES.finditer(question):
         identifier = _identifier(match[0])
@@ -78,6 +83,7 @@ def recognize_products(question):
 
 
 def _command_text(question):
+    question = normalize_drug_spelling(question)
     explicit = COMMAND.match(question)
     command = explicit or SHORT_COMMAND.match(question)
     if not command:

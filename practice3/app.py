@@ -32,6 +32,22 @@ with st.sidebar:
     st.subheader("Поиск по базе")
     minimum = st.slider("Минимальное сходство", 0.0, 1.0, 0.12, 0.01)
 
+before_fragments = st.container()
+product_actions = st.container()
+fragments_view = st.empty()
+after_fragments = st.container()
+
+
+def show_fragments(hits):
+    with fragments_view.container(), st.expander("Найденные фрагменты", expanded=True):
+        if not hits:
+            st.caption("Фрагментов нет.")
+        for item in hits:
+            status = "актуальная" if item["current"] else "архивная"
+            st.markdown(f"**{item['id']}** · {item['source']} · {item['version']} · {status} · сходство {item['similarity']:.4f}")
+            st.write(item["text"])
+            st.markdown(f"[Документ]({item['url']})")
+
 
 def advance(approved=None):
     """Continue the same harness run after confirmation."""
@@ -48,7 +64,7 @@ def advance(approved=None):
                 sources = {row["id"]: row for row in state.harness.hits}
                 state.history.append(("assistant", [
                     (text.rsplit(" [", 1)[0], id, sources[id]["url"])
-                    for text, id in zip(state.result["answer"], dict.fromkeys(state.result["citations"]))
+                    for text, id in zip(state.result["answer"], state.result["citations"])
                 ]))
             elif not state.result["stop"] and state.harness.calculation:
                 calculation = state.harness.calculation
@@ -67,7 +83,7 @@ def start(question, label_product=None):
         state.pubmed_results = None
         state.pubmed_error = False
     state.harness = Harness(state.reference_session)
-    state.pending = state.harness.run(question, minimum, label_product=label_product)
+    state.pending = state.harness.run(question, minimum, label_product=label_product, on_hits=show_fragments)
     advance()
 
 
@@ -128,8 +144,10 @@ def show_drug_label(result):
         st.link_button("Открыть инструкцию", f"https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid={label['set_id']}")
 
 
-for role, content in state.history:
-    with st.chat_message("user" if role == "user" else "assistant"):
+last_user_index = max((index for index, (role, _) in enumerate(state.history) if role == "user"), default=-1)
+for index, (role, content) in enumerate(state.history):
+    area = before_fragments if index <= last_user_index else after_fragments
+    with area.chat_message("user" if role == "user" else "assistant"):
         if role in {"user", "calculation"}:
             st.text(content)
         elif role == "drug_label":
@@ -146,7 +164,7 @@ if state.label_lookup and state.result and state.result["stop"]:
 if state.reference_result and state.reference_result["stop"]:
     stop = state.reference_result["stop"]
     st.warning(f"{stop['reason']} · Шаг {stop['step']}")
-    if stop["reason"] == "Нет в базе" and stop["step"] in {"search", "select_fragments"}:
+    if stop["reason"] == "Нет в базе" and stop["step"] in {"search", "generate_answer"}:
         last_question = next(content for role, content in reversed(state.history) if role == "user")
         query = build_pubmed_query(last_question)
         if query is None:
@@ -184,18 +202,10 @@ if state.harness:
     if not (is_calculation_request(question) or is_label_request(question)):
         if not state.waiting and not scope_blocked:
             for index, product in enumerate(recognize_products(question)):
-                if st.button(f"Открыть инструкцию · {product_description(product)}", key=f"instruction-{index}"):
+                if product_actions.button(f"Открыть инструкцию · {product_description(product)}", key=f"instruction-{index}"):
                     start(question, label_product=product)
                     st.rerun()
-    if not (is_calculation_request(question) or is_label_request(question)):
-        with st.expander("Найденные фрагменты", expanded=True):
-            if not state.reference_hits:
-                st.caption("Фрагментов нет.")
-            for item in state.reference_hits:
-                status = "актуальная" if item["current"] else "архивная"
-                st.markdown(f"**{item['id']}** · {item['source']} · {item['version']} · {status} · сходство {item['similarity']:.4f}")
-                st.write(item["text"])
-                st.markdown(f"[Документ]({item['url']})")
+        show_fragments(state.reference_hits)
     with st.expander("Трасса JSONL"):
         if harness.trace.exists():
             st.code(harness.trace.read_text(encoding="utf-8"), language="json")

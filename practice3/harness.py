@@ -11,10 +11,10 @@ from mcp import StdioServerParameters
 from mcp.client import Client
 
 from . import skill_loader
-from .drug_label_request import is_label_request, parse_label_request, recognize_products
+from .drug_label_request import is_label_request, normalize_drug_spelling, parse_label_request, recognize_products
 from .egfr_request import is_calculation_request, parse_calculation_request
 from .index import search
-from .model import select_fragments
+from .model import answer_schema, generate_answer
 from .pubmed_query import DRUGS, qualifiers_in, terms_in
 
 POLICY = Path(__file__).with_name("policy.json")
@@ -35,7 +35,7 @@ REGISTRY = {
     "read_skill": schema(name=STRING),
     "scope": schema(question=STRING, label_request={"type": "boolean"}),
     "search": schema(question=STRING, minimum=NUMBER),
-    "select_fragments": schema(question=STRING, ids=IDS),
+    "generate_answer": schema(question=STRING, ids=IDS),
     "check_citations": schema(answer=STRING, allowed_ids=IDS),
     "calculate_egfr": schema(age={"type": "integer", "minimum": 18, "maximum": 120},
                              sex={"enum": ["female", "male"]},
@@ -72,7 +72,7 @@ class Stop(RuntimeError):
 
 
 class Harness:
-    def __init__(self, session, model=select_fragments, mcp=call_mcp):
+    def __init__(self, session, model=generate_answer, mcp=call_mcp):
         if not re.fullmatch(r"[a-zA-Z0-9_-]+", session):
             raise ValueError("Некорректный ID сеанса")
         self.trace = TRACE_DIR / f"practice3-{session}.jsonl"
@@ -146,7 +146,7 @@ class Harness:
         self.record(stop.tool, stop=str(stop))
         return {"answer": [], "citations": [], "stop": {"step": stop.tool, "reason": str(stop)}}
 
-    def run(self, question, minimum, *, label_product=None):
+    def run(self, question, minimum, *, label_product=None, on_hits=None):
         """Run one question or an instruction lookup selected for that question."""
         try:
             # Load level 1 and read level 2 only for the two fixed workflow steps.
@@ -154,6 +154,7 @@ class Harness:
             yield from self.turn("catalog", {}, skill_loader.catalog)
             for name in ("scope-check", "check-citations"):
                 yield from self.turn("read_skill", {"name": name}, skill_loader.read_skill, {"name": name})
+            question = normalize_drug_spelling(question)
             label_request = label_product is not None or is_label_request(question)
             scope = yield from self.turn(
                 "scope", {"question": question, "label_request": label_request},
@@ -190,6 +191,8 @@ class Harness:
                 return {"answer": [], "citations": [], "stop": None}
             self.hits = yield from self.turn("search", {"question": question, "minimum": minimum}, search,
                                              {"minimum": minimum})
+            if on_hits:
+                on_hits(self.hits)
             # A general kidney recommendation cannot ground an answer about
             # a named medicine or a specific population it does not mention.
             required = set(terms_in(question, DRUGS) + qualifiers_in(question))
@@ -201,19 +204,22 @@ class Harness:
                     current[row["id"]] = row
             if not current:
                 raise Stop("search", "Нет в базе")
-            selected = yield from self.turn(
-                "select_fragments", {"question": question, "ids": list(current)},
+            generated = yield from self.turn(
+                "generate_answer", {"question": question, "ids": list(current)},
                 lambda question, ids: self.model(question, list(current.values())),
                 {"ids": list(current)},
             )
             try:
-                ids = selected["ids"]
-                validate(selected, schema(ids={"type": "array", "items": {"enum": list(current)}, "maxItems": 2}))
-            except (TypeError, KeyError, ValidationError):
-                raise Stop("select_fragments", "Модель нарушила формат ссылок")
-            if not ids:
-                raise Stop("select_fragments", "Нет в базе")
-            parts = [f"{current[id]['text']} [{id}]" for id in dict.fromkeys(ids)]
+                validate(generated, answer_schema(list(current)))
+            except ValidationError:
+                raise Stop("generate_answer", "Модель нарушила формат ответа или ссылок")
+            paragraphs = generated["paragraphs"]
+            if not paragraphs:
+                raise Stop("generate_answer", "Нет в базе")
+            if any(not row["text"].strip() or re.search(r"[\d\[\]]", row["text"]) for row in paragraphs):
+                raise Stop("generate_answer", "Ответ модели содержит числа или нарушает формат")
+            ids = [row["id"] for row in paragraphs]
+            parts = [f"{row['text'].strip()} [{row['id']}]" for row in paragraphs]
             answer = "\n\n".join(parts)
             check = yield from self.turn(
                 "check_citations", {"answer": answer, "allowed_ids": list(current)},

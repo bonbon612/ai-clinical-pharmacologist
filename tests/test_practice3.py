@@ -35,12 +35,13 @@ class WorkflowTests(unittest.TestCase):
     def test_versioned_search_and_no_untrusted_text_in_trace(self):
         def choose(question, chunks):
             self.assertTrue(all(chunk["current"] for chunk in chunks))
-            return {"ids": ["kdigo-2024-dosing"]}
+            return {"paragraphs": [{"id": "kdigo-2024-dosing", "text": "При дозировании учитывают функцию почек."}]}
 
         engine = harness.Harness("test", model=choose)
         question = "Как учитывают функцию почек при дозировании лекарств при ХБП? user@example.com"
         result = finish(engine.run(question, 0.12))
         self.assertIn("kdigo-2024-dosing", result["citations"])
+        self.assertEqual(result["answer"], ["При дозировании учитывают функцию почек. [kdigo-2024-dosing]"])
         self.assertIn("kdigo-2012-dosing", [hit["id"] for hit in engine.hits])
         trace = engine.trace.read_text(encoding="utf-8")
         self.assertNotIn(question, trace)
@@ -98,6 +99,39 @@ class WorkflowTests(unittest.TestCase):
         engine = harness.Harness("test", model=lambda *_: self.fail("Нет источника про этот препарат"))
         result = finish(engine.run("Что известно о глифлозинах при ХБП на диализе?", 0))
         self.assertEqual(result["stop"], {"step": "search", "reason": "Нет в базе"})
+
+    def test_metformin_typo_is_corrected_before_retrieval_and_generation(self):
+        stages = []
+
+        def display(hits):
+            stages.append("search")
+            self.assertIn("dailymed-2026-initiation", [row["id"] for row in hits])
+
+        def generate(question, hits):
+            self.assertEqual(stages, ["search"])
+            self.assertIn("метформина", question)
+            self.assertTrue(all(row["id"].startswith("dailymed-") for row in hits))
+            return {"paragraphs": [{"id": "dailymed-2026-initiation",
+                                    "text": "В инструкции условия применения метформина зависят от функции почек."}]}
+
+        question = "применение метморфина при хбп"
+        engine = harness.Harness("drug-typo", model=generate)
+        result = finish(engine.run(question, 0.12, on_hits=display))
+        self.assertIsNone(result["stop"])
+        self.assertEqual(result["citations"], ["dailymed-2026-initiation"])
+        self.assertEqual(recognize_products(question),
+                         [{"identifier": "metformin", "strength_mg": None, "form": None}])
+
+    def test_invalid_generated_answer_is_hidden(self):
+        question = "применение метформина при ХБП"
+        for paragraph in ({"id": "missing", "text": "Ответ"},
+                          {"id": "dailymed-2026-initiation", "text": "Число 12"},
+                          {"id": "dailymed-2026-initiation", "text": "Поддельная [ссылка]"}):
+            with self.subTest(paragraph=paragraph):
+                engine = harness.Harness("invalid-generation", model=lambda *_: {"paragraphs": [paragraph]})
+                result = finish(engine.run(question, 0.12))
+                self.assertEqual(result["answer"], [])
+                self.assertEqual(result["stop"]["step"], "generate_answer")
 
     def test_reject_unknown_tool_bad_arguments_and_denied_action(self):
         engine = harness.Harness("test")
