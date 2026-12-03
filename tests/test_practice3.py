@@ -3,12 +3,14 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from mcp.client import Client
 
 from practice3 import harness, skill_loader
 from practice3.mcp_server import server
+from practice3.pubmed_client import search_publications
+from practice3.pubmed_query import build_pubmed_query
 
 
 def finish(iterator, response=None):
@@ -30,13 +32,13 @@ class WorkflowTests(unittest.TestCase):
     def test_versioned_search_and_no_untrusted_text_in_trace(self):
         def choose(question, chunks):
             self.assertTrue(all(chunk["current"] for chunk in chunks))
-            return {"ids": ["kdigo-2022-threshold"]}
+            return {"ids": ["kdigo-2024-dosing"]}
 
         engine = harness.Harness("test", model=choose)
-        question = "Какие пороги для метформина при ХБП? user@example.com"
+        question = "Как учитывают функцию почек при дозировании лекарств при ХБП? user@example.com"
         result = finish(engine.run(question, 0.12))
-        self.assertIn("kdigo-2022-threshold", result["citations"])
-        self.assertIn("kdigo-2020-threshold", [hit["id"] for hit in engine.hits])
+        self.assertIn("kdigo-2024-dosing", result["citations"])
+        self.assertIn("kdigo-2012-dosing", [hit["id"] for hit in engine.hits])
         trace = engine.trace.read_text(encoding="utf-8")
         self.assertNotIn(question, trace)
         self.assertNotIn("user@example.com", trace)
@@ -58,17 +60,22 @@ class WorkflowTests(unittest.TestCase):
             calls.append(name)
             return await harness.call_mcp(name, arguments)
 
-        engine = harness.Harness("demo", model=lambda *_: {"ids": ["kdigo-2022-threshold"]}, mcp=call)
+        engine = harness.Harness("demo", model=lambda *_: {"ids": ["dailymed-2026-initiation"]}, mcp=call)
         pending = engine.run("Можно ли применять метформин при сниженной рСКФ?", 0.12,
                              {"age": 67, "sex": "male", "creatinine": 1.5})
         self.assertEqual(next(pending), "calculate_egfr")
         self.assertEqual(calls, [])
         self.assertTrue(finish(pending, True)["answer"])
         self.assertEqual(calls, ["calculate_egfr", "lookup_row"])
-        self.assertEqual(engine.row["code"], "M03")
+        self.assertEqual(engine.row["code"], "EGFR-04")
         rows = [json.loads(line) for line in engine.trace.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(sum(row["tool"] == "search" for row in rows), 1)
-        self.assertTrue(any(row["tool"] == "lookup_row" and row["result"]["row_code"] == "M03" for row in rows))
+        self.assertTrue(any(row["tool"] == "lookup_row" and row["result"]["row_code"] == "EGFR-04" for row in rows))
+
+    def test_generic_fragment_cannot_answer_about_drug_missing_from_corpus(self):
+        engine = harness.Harness("test", model=lambda *_: self.fail("Нет источника про этот препарат"))
+        result = finish(engine.run("Что известно о глифлозинах при ХБП на диализе?", 0))
+        self.assertEqual(result["stop"], {"step": "search", "reason": "Нет в базе"})
 
     def test_reject_unknown_tool_bad_arguments_and_denied_action(self):
         engine = harness.Harness("test")
@@ -87,3 +94,37 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(all(tool.input_schema["additionalProperties"] is False for tool in tools))
 
         asyncio.run(check())
+
+
+class PubMedTests(unittest.IsolatedAsyncioTestCase):
+    def test_only_known_terms_leave_the_app(self):
+        query = build_pubmed_query("Ивану Петрову 67 лет, почта ivan@example.com. Что известно о глифлозинах при ХБП на диализе?")
+        self.assertIn("SGLT2", query)
+        self.assertIn("dialysis[tiab]", query)
+        self.assertIn("systematic[sb]", query)
+        for value in ("Петров", "67", "ivan", "Diabetes Mellitus"):
+            self.assertNotIn(value, query)
+        self.assertIsNone(build_pubmed_query("Что известно при ХБП?"))
+        negative = build_pubmed_query("Глифлозины при ХБП без диализа и без диабета 2 типа")
+        self.assertNotIn('"Renal Dialysis"[mh]', negative)
+        self.assertNotIn('"Diabetes Mellitus, Type 2"[mh]', negative)
+
+    async def test_empty_search_does_not_repeat_or_read_metadata(self):
+        client = AsyncMock(return_value=({"totalCount": 0, "pmids": []}, None))
+        with patch("practice3.pubmed_client.call_tool", client):
+            self.assertEqual(await search_publications("query"), (0, []))
+        client.assert_awaited_once()
+        self.assertEqual(client.await_args.args[2], "pubmed_search_articles")
+
+    async def test_fetched_metadata_does_not_change_search_order(self):
+        client = AsyncMock(side_effect=[
+            ({"totalCount": 2, "pmids": ["55", "22"],
+              "summaries": [{"pmid": "55", "pubDate": "2022 Nov", "title": "First"}]}, None),
+            ({"articles": [{"pmid": "22", "title": "Second", "publicationTypes": ["Review"]}]}, None),
+        ])
+        with patch("practice3.pubmed_client.call_tool", client):
+            total, rows = await search_publications("query")
+        self.assertEqual(total, 2)
+        self.assertEqual([row["pmid"] for row in rows], ["55", "22"])
+        self.assertEqual(rows[0]["year"], "2022")
+        self.assertEqual(rows[1]["types"], ["Review"])

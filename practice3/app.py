@@ -1,13 +1,15 @@
 """Streamlit entry point for the final part of the clinical pharmacology project."""
-import json
+import asyncio
 import uuid
 
 import streamlit as st
 
 from practice3.harness import Harness
+from practice3.pubmed_client import search_publications
+from practice3.pubmed_query import build_pubmed_query
 
-st.set_page_config(page_title="Метформин при ХБП")
-st.title("Справочный чат «Метформин при ХБП»")
+st.set_page_config(page_title="Лекарства при ХБП")
+st.title("Справочный чат по применению лекарств при хронической болезни почек")
 st.info("Учебный справочник. Используйте вымышленные данные. Ответы не предназначены для решений о диагностике и лечении.")
 
 state = st.session_state
@@ -18,6 +20,8 @@ if "reference_session" not in state:
     state.pending = None
     state.waiting = None
     state.result = None
+state.setdefault("pubmed_results", None)
+state.setdefault("pubmed_error", False)
 
 with st.sidebar:
     minimum = st.slider("Минимальное сходство", 0.0, 1.0, 0.12, 0.01)
@@ -50,6 +54,8 @@ def advance(approved=None):
 if question := st.chat_input("Задайте справочный вопрос", disabled=bool(state.waiting)):
     state.history.append(("user", question))
     state.result = None
+    state.pubmed_results = None
+    state.pubmed_error = False
     state.harness = Harness(state.reference_session)
     state.pending = state.harness.run(question, minimum, demo)
     advance()
@@ -76,13 +82,42 @@ for role, content in state.history:
 if state.result and state.result["stop"]:
     stop = state.result["stop"]
     st.warning(f"{stop['reason']} · Шаг {stop['step']}")
+    if stop["reason"] == "Нет в базе" and stop["step"] in {"search", "select_fragments"}:
+        last_question = next(content for role, content in reversed(state.history) if role == "user")
+        query = build_pubmed_query(last_question)
+        if query is None:
+            st.caption("Для поиска в PubMed уточните название препарата, группы или тему вопроса.")
+        else:
+            with st.expander("Запрос, который будет отправлен в PubMed"):
+                st.code(query, language=None, wrap_lines=True)
+            if st.button("Найти публикации в PubMed"):
+                state.pubmed_results = None
+                state.pubmed_error = False
+                with st.spinner("Поиск публикаций…"):
+                    try:
+                        state.pubmed_results = asyncio.run(search_publications(query))
+                    except (TimeoutError, RuntimeError, TypeError, KeyError, ValueError):
+                        state.pubmed_error = True
+            if state.pubmed_error:
+                st.warning("Поиск PubMed временно недоступен. Попробуйте позже.")
+            if state.pubmed_results is not None:
+                total, publications = state.pubmed_results
+                if total == 0:
+                    st.info("Найдено 0 публикаций. Сформулируйте вопрос иначе — например, укажите название препарата или группы препаратов.")
+                else:
+                    st.caption(f"Найдено {total}. Показано {len(publications)} по релевантности.")
+                    for publication in publications:
+                        st.text(publication["title"])
+                        types = ", ".join(publication["types"]) or "Тип не указан"
+                        st.caption(f"{publication['year'] or 'Год не указан'} · {types} · PMID {publication['pmid']}")
+                        st.link_button("Открыть в PubMed", publication["url"])
 
 if state.harness:
     harness = state.harness
     if state.result and not state.result["stop"] and harness.row:
         st.subheader("Результаты MCP")
         st.write(f"рСКФ {harness.calculation['value']} {harness.calculation['unit']}")
-        st.write(f"Код {harness.row['code']} · Строка {harness.row['row']}")
+        st.text(f"Код {harness.row['code']} · Строка учебной таблицы рСКФ: {harness.row['row']}")
     with st.expander("Найденные фрагменты", expanded=True):
         if not harness.hits:
             st.caption("Фрагментов нет.")

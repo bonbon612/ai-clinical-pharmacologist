@@ -13,6 +13,7 @@ from mcp.client import Client
 from . import skill_loader
 from .index import search
 from .model import select_fragments
+from .pubmed_query import DRUGS, qualifiers_in, terms_in
 
 POLICY = Path(__file__).with_name("policy.json")
 TRACE_DIR = Path(__file__).resolve().parents[1] / "data" / "traces"
@@ -111,7 +112,7 @@ class Harness:
             summary["value"] = float(value["value"])
         elif name == "lookup_row":
             code = value["code"]
-            if code not in {"M01", "M02", "M03", "M04"}:
+            if code not in {"EGFR-01", "EGFR-02", "EGFR-03", "EGFR-04", "EGFR-05", "EGFR-06"}:
                 raise Stop(name, "Неизвестный код строки MCP")
             summary["row_code"] = code
         elif name == "check_citations":
@@ -135,7 +136,15 @@ class Harness:
                 raise Stop("scope", scope["reason"])
             self.hits = yield from self.turn("search", {"question": question, "minimum": minimum}, search,
                                              {"minimum": minimum})
-            current = {row["id"]: row for row in self.hits if row["current"]}
+            # A general kidney recommendation cannot ground an answer about
+            # a named medicine or a specific population it does not mention.
+            required = set(terms_in(question, DRUGS) + qualifiers_in(question))
+            current = {}
+            for row in self.hits:
+                context = f"{row['heading']} {row['text']}"
+                covered = set(terms_in(context, DRUGS) + qualifiers_in(context))
+                if row["current"] and required <= covered:
+                    current[row["id"]] = row
             if not current:
                 raise Stop("search", "Нет в базе")
             selected = yield from self.turn(

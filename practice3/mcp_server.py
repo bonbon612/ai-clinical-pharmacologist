@@ -7,7 +7,7 @@ from pydantic import Field
 
 from clinical_mcp.calculators import calculate_egfr_2021
 
-server = MCPServer("metformin-reference")
+server = MCPServer("ckd-medication-reference")
 
 
 @server.tool(structured_output=True)
@@ -25,14 +25,16 @@ def calculate_egfr(
 def lookup_row(value: Annotated[float, Field(ge=0)]) -> dict[str, object]:
     """Select a row in the study table for the eGFR calculated by MCP."""
     rows = (
-        (30, "M01", "Ниже 30", "dailymed-2026-initiation"),
-        (45, "M02", "От 30 до 45 (верхняя граница не включена)", "dailymed-2026-initiation"),
-        (60, "M03", "От 45 до 60 (верхняя граница не включена)", "kdigo-2022-dose"),
-        (float("inf"), "M04", "60 и выше", "kdigo-2022-monitor"),
+        (15, "EGFR-01", "Ниже 15"),
+        (30, "EGFR-02", "От 15 до < 30"),
+        (45, "EGFR-03", "От 30 до < 45"),
+        (60, "EGFR-04", "От 45 до < 60"),
+        (90, "EGFR-05", "От 60 до < 90"),
+        (float("inf"), "EGFR-06", "90 и выше"),
     )
-    for upper, code, interval, fragment_id in rows:
+    for upper, code, interval in rows:
         if value < upper:
-            return {"code": code, "row": interval, "fragment_id": fragment_id}
+            return {"code": code, "row": interval}
     raise ValueError("Некорректная рСКФ")
 
 
