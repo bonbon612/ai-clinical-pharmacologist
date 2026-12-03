@@ -1,6 +1,7 @@
 """Streamlit entry point for the final part of the clinical pharmacology project."""
 import asyncio
 import uuid
+from html import escape
 
 import streamlit as st
 
@@ -47,12 +48,15 @@ with st.sidebar:
                 state.calculator_error = demo.copy()
         if state.calculator_result and state.calculator_result[0] == demo:
             value = state.calculator_result[1]
-            st.metric("рСКФ", f"{value['value']} {value['unit']}")
+            display_value = f"{value['value']:.1f}".replace(".", ",")
+            unit = escape(value["unit"])
+            st.html(
+                '<div style="container-type:inline-size">'
+                '<p style="font-size:clamp(0.75rem, 6cqi, 1rem); white-space:nowrap; margin:0">'
+                f"<strong>рСКФ: {display_value} {unit}</strong></p></div>"
+            )
         if state.calculator_error == demo:
             st.error("Не удалось рассчитать рСКФ. Попробуйте ещё раз.")
-
-include_calculation = st.checkbox("Добавить учебный расчёт в ответ чата", disabled=bool(state.waiting))
-
 
 def advance(approved=None):
     """Continue the same harness run after confirmation."""
@@ -76,7 +80,7 @@ if question := st.chat_input("Задайте справочный вопрос",
     state.pubmed_results = None
     state.pubmed_error = False
     state.harness = Harness(state.reference_session)
-    state.pending = state.harness.run(question, minimum, demo if include_calculation else None)
+    state.pending = state.harness.run(question, minimum)
     advance()
 
 if state.waiting:
@@ -133,10 +137,6 @@ if state.result and state.result["stop"]:
 
 if state.harness:
     harness = state.harness
-    if state.result and not state.result["stop"] and harness.row:
-        st.subheader("Результаты MCP")
-        st.write(f"рСКФ {harness.calculation['value']} {harness.calculation['unit']}")
-        st.text(f"Код {harness.row['code']} · Строка учебной таблицы рСКФ: {harness.row['row']}")
     with st.expander("Найденные фрагменты", expanded=True):
         if not harness.hits:
             st.caption("Фрагментов нет.")
