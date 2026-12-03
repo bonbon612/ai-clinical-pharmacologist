@@ -11,13 +11,46 @@ const FORMS = {
   capsule: /oral capsule/i,
 };
 const MAX_ITEMS = 5;
+const CHECK_BATCH_SIZE = 8;
+const DAILYMED_SPLS = 'https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json';
 const corpus = JSON.parse(readFileSync(new URL('./corpus/documents.json', import.meta.url), 'utf8'));
 const get = makeClient();
 
 async function lookupCorpusLabel(setId, rxcui) {
   const params = new URLSearchParams({ setid: setId, rxcui });
-  const result = await get(`https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json?${params}`);
-  return result.data.find(label => label.setid?.toLowerCase() === setId);
+  const result = await get(`${DAILYMED_SPLS}?${params}`);
+  return result.data.find(label => label.setid?.toLowerCase() === setId && label.title?.trim());
+}
+
+function confirmedLabels(records) {
+  return [...new Map(records
+    .filter(item => SET_ID.test(item?.setid) && typeof item.title === 'string' && item.title.trim())
+    .map(item => [item.setid.toLowerCase(), { set_id: item.setid.toLowerCase(), title: item.title }]))
+    .values()].slice(0, MAX_ITEMS);
+}
+
+async function lookupProductLabels(rxcui) {
+  const params = new URLSearchParams({ rxcui, pagesize: '12' });
+  const result = await get(`${DAILYMED_SPLS}?${params}`);
+  return { labels: confirmedLabels(result.data), total: Number(result.metadata?.total_elements) || 0 };
+}
+
+async function findConfirmedProducts(products, lookup) {
+  const verified = [];
+  let failure;
+  for (let i = 0; i < products.length && verified.length < MAX_ITEMS; i += CHECK_BATCH_SIZE) {
+    const batch = await Promise.allSettled(products.slice(i, i + CHECK_BATCH_SIZE).map(async product => {
+      const { labels, total } = await lookup(product.rxcui);
+      return labels.length ? { drug: { rxcui: product.rxcui, name: product.name }, labels, total } : null;
+    }));
+    for (const result of batch) {
+      if (result.status === 'rejected') failure ??= result.reason;
+      else if (result.value) verified.push(result.value);
+    }
+  }
+  // An unverified product is never offered, including when a source is offline.
+  if (!verified.length && failure) throw failure;
+  return verified;
 }
 
 async function preferredCorpusLabel(identifier, strengthMg, form, lookup) {
@@ -60,28 +93,30 @@ function matchesProduct(product, name, strengthMg, form) {
 }
 
 export async function findDrugLabel(identifier, strengthMg = null, form = null,
-  { search = searchAgents, passport = passportAgents, corpusLookup = lookupCorpusLabel } = {}) {
+  { search = searchAgents, passport = passportAgents, corpusLookup = lookupCorpusLabel,
+    productLookup = lookupProductLabels } = {}) {
   const preferred = await preferredCorpusLabel(identifier, strengthMg, form, corpusLookup);
   if (preferred) return preferred;
-  let rxcui = identifier;
   if (!RXCUI.test(identifier)) {
     const name = normalize(identifier).toLowerCase();
     const result = await search(name);
     // Approximate RxNorm suggestions are insufficient to link an official label.
     if (result.approximate) return { status: 'not_found' };
     const products = result.candidates.filter(item => matchesProduct(item, name, strengthMg, form));
-    const generic = products.filter(item => item.tty === 'SCD');
-    const exact = generic.length ? generic : products;
-    if (!exact.length) return { status: 'not_found' };
-    if (exact.length > 1) {
+    const ordered = [...products.filter(item => item.tty === 'SCD'), ...products.filter(item => item.tty === 'SBD')];
+    const verified = await findConfirmedProducts(ordered, productLookup);
+    if (!verified.length) return { status: 'not_found' };
+    if (verified.length > 1) {
       return {
         status: 'clarify',
-        total: exact.length,
-        options: exact.slice(0, MAX_ITEMS).map(item => ({ rxcui: item.rxcui, name: item.name })),
+        total: Math.min(verified.length, MAX_ITEMS),
+        options: verified.slice(0, MAX_ITEMS).map(item => item.drug),
       };
     }
-    rxcui = exact[0].rxcui;
+    const [match] = verified;
+    return { status: 'found', ...match, total: Math.max(match.labels.length, match.total) };
   }
+  const rxcui = identifier;
   let record;
   try {
     record = await passport(rxcui);
@@ -90,14 +125,11 @@ export async function findDrugLabel(identifier, strengthMg = null, form = null,
     throw error;
   }
   if (!['SCD', 'SBD'].includes(record.concept.tty)) return { status: 'specify_product' };
-  if (RXCUI.test(identifier) && (strengthMg !== null || form !== null)
+  if ((strengthMg !== null || form !== null)
     && !matchesProduct(record.concept, '', strengthMg, form)) return { status: 'not_found' };
   if (!record.labelsAvailable) throw new Error('DailyMed lookup failed');
   // passportAgents reads DailyMed's SPL list filtered by this exact RxCUI.
-  const labels = [...new Map(record.labels
-    .filter(item => SET_ID.test(item.setid))
-    .map(item => [item.setid.toLowerCase(), { set_id: item.setid.toLowerCase(), title: item.title }]))
-    .values()].slice(0, MAX_ITEMS);
+  const labels = confirmedLabels(record.labels);
   if (!labels.length) return { status: 'not_found' };
   return {
     status: 'found',

@@ -136,7 +136,7 @@ def show_drug_label(result, active_selection=None):
                 st.text(label)
             return
         with st.form(key=f"rxnorm-selection-{active_selection}"):
-            selected = st.radio("Выберите запись RxNorm", choices, index=None, format_func=choices.__getitem__)
+            selected = st.radio("Выберите форму с инструкцией в DailyMed", choices, index=None, format_func=choices.__getitem__)
             if st.form_submit_button("Найти инструкцию в DailyMed"):
                 if selected is None:
                     st.warning("Выберите одну запись из списка.")
@@ -155,7 +155,7 @@ def show_drug_label(result, active_selection=None):
         st.write("Этот RxCUI обозначает вещество. Укажите RxCUI конкретной формы препарата или введите название с дозировкой и формой.")
         return
     if status == "not_found":
-        st.write("Подтверждённая инструкция не найдена. Проверьте название, дозировку или RxCUI.")
+        st.write("В DailyMed не найдено подтверждённых инструкций для этого запроса.")
         return
     drug = result["drug"]
     if result.get("selection") == "corpus":

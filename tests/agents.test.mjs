@@ -26,10 +26,42 @@ test('Drug label search clarifies only the exact strength and form', async () =>
       { rxcui: '22', tty: 'SCD', name: 'metformin hydrochloride 850 MG Extended Release Oral Tablet' },
       { rxcui: '23', tty: 'SCD', name: 'metformin hydrochloride 500 MG Oral Tablet' },
     ] }),
-    passport: () => assert.fail('Ambiguous matches must not acquire labels'),
+    productLookup: async id => {
+      assert.ok(['20', '21'].includes(id));
+      return { labels: [{ set_id: '8d4b8620-5e99-4d12-b4f2-e9967b627b57', title: 'Metformin' }], total: 1 };
+    },
   });
   assert.equal(found.status, 'clarify');
   assert.deepEqual(found.options.map(x => x.rxcui), ['20', '21']);
+});
+
+test('Unconfirmed RxNorm entries do not occupy places in the selection list', async () => {
+  const candidates = Array.from({ length: 10 }, (_, n) => ({
+    rxcui: String(100 + n), tty: 'SCD', name: `ibuprofen ${200 + n} MG Oral Tablet`,
+  }));
+  const matches = new Set(['106', '109']);
+  const result = await findDrugLabel('ibuprofen', null, null, {
+    search: async () => ({ approximate: false, candidates }),
+    productLookup: async id => {
+      if (id === '100') throw new Error('Temporary source error');
+      const labels = matches.has(id) ? [{ set_id: '8d4b8620-5e99-4d12-b4f2-e9967b627b57', title: 'Ibuprofen' }] : [];
+      return { labels, total: labels.length };
+    },
+  });
+  assert.equal(result.status, 'clarify');
+  assert.deepEqual(result.options.map(option => option.rxcui), ['106', '109']);
+});
+
+test('A source error is distinguished from a confirmed empty lookup', async () => {
+  const search = async () => ({ approximate: false, candidates: [
+    { rxcui: '141997', tty: 'SCD', name: 'ibuprofen 0.05 MG/MG Topical Gel' },
+  ] });
+  assert.deepEqual(await findDrugLabel('ibuprofen', null, null, {
+    search, productLookup: async () => ({ labels: [], total: 0 }),
+  }), { status: 'not_found' });
+  await assert.rejects(findDrugLabel('ibuprofen', null, null, {
+    search, productLookup: async () => { throw new Error('DailyMed unavailable'); },
+  }), /DailyMed unavailable/);
 });
 
 test('Drug label search returns unique valid SET IDs from the selected RxCUI', async () => {
