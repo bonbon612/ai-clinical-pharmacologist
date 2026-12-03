@@ -4,6 +4,7 @@ import json
 import math
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).parent
@@ -29,9 +30,14 @@ def build_index(path=INDEX):
     raw = DOCUMENTS.read_bytes()
     signature = hashlib.sha256(raw + b"hash-prefix-v1").hexdigest()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS chunks (id TEXT PRIMARY KEY, payload TEXT, vector TEXT)")
         db.execute("CREATE TABLE IF NOT EXISTS index_version (signature TEXT)")
+        if db.execute("SELECT signature FROM index_version").fetchone() == (signature,):
+            return
+        # Recheck after acquiring the write lock: another Streamlit session
+        # may already have rebuilt the index while this one was waiting.
+        db.execute("BEGIN IMMEDIATE")
         if db.execute("SELECT signature FROM index_version").fetchone() == (signature,):
             return
         db.execute("DELETE FROM chunks")
@@ -50,7 +56,7 @@ def search(question, minimum, path=INDEX):
     build_index(path)
     vector = embed(question)
     results = []
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db:
         for payload, stored in db.execute("SELECT payload, vector FROM chunks"):
             score = sum(a * b for a, b in zip(vector, json.loads(stored)))
             if score >= minimum:

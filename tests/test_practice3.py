@@ -63,16 +63,17 @@ class WorkflowTests(unittest.TestCase):
             calls.append(name)
             return await harness.call_mcp(name, arguments)
 
-        engine = harness.Harness("demo", model=lambda *_: {"ids": ["dailymed-2026-initiation"]}, mcp=call)
-        pending = engine.run("Можно ли применять метформин при сниженной рСКФ?", 0.12,
-                             {"age": 67, "sex": "male", "creatinine": 1.5})
+        engine = harness.Harness("demo", model=lambda *_: self.fail("Модель вызвана для расчёта"), mcp=call)
+        pending = engine.run("Рассчитай учебную рСКФ", 0.12, {"age": 67, "sex": "male", "creatinine": 1.5})
         self.assertEqual(next(pending), "calculate_egfr")
         self.assertEqual(calls, [])
-        self.assertTrue(finish(pending, True)["answer"])
+        self.assertIsNone(finish(pending, True)["stop"])
         self.assertEqual(calls, ["calculate_egfr", "lookup_row"])
         self.assertEqual(engine.row["code"], "EGFR-04")
         rows = [json.loads(line) for line in engine.trace.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(sum(row["tool"] == "search" for row in rows), 1)
+        self.assertEqual(sum(row["tool"] == "scope" for row in rows), 1)
+        self.assertNotIn("search", {row["tool"] for row in rows})
+        self.assertEqual(engine.calculation["value"], 50.7)
         self.assertTrue(any(row["tool"] == "lookup_row" and row["result"]["row_code"] == "EGFR-04" for row in rows))
 
     def test_generic_fragment_cannot_answer_about_drug_missing_from_corpus(self):

@@ -157,6 +157,7 @@ if result:
         st.json(result)
 
 with st.expander("JSON-RPC инспектор"):
+    st.caption("Представление вызовов MCP и результатов SDK в формате JSON-RPC.")
     exchange = (
         st.session_state.get("call_exchange")
         if st.session_state.get("call_exchange_key") == current_key

@@ -4,11 +4,12 @@
 
 ## Запуск третьей работы
 
-Запустите Ollama и загрузите модель одной командой `ollama pull qwen2.5:7b`. В корне репозитория выполните:
+Требуется Python 3.11+. Запустите [Ollama](https://ollama.com/download) и один раз загрузите модель командой `ollama pull qwen2.5:7b`. В корне репозитория выполните:
 
 ```powershell
-python -m pip install -r requirements.txt
-python -m streamlit run practice3/app.py --server.address 127.0.0.1
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m streamlit run practice3/app.py --server.address 127.0.0.1 --server.port 8501
 ```
 
 Откройте <http://localhost:8501/>. Перед запуском остановите другие экземпляры Streamlit на этом порту.
@@ -22,7 +23,7 @@ python -m streamlit run practice3/app.py --server.address 127.0.0.1
 | Тревожный признак, выход за тему и отсутствие данных | Статус показывает причину и шаг остановки. Ответ «Нет в базе» формируется в самом приложении. |
 | Harness, права и трасса | `practice3/policy.json` задаёт права, реестр валидирует аргументы, цикл ограничен 12 шагами. Подтверждение возобновляет тот же вызов. JSONL доступен в интерфейсе. В трассу попадают только разрешённые поля, без текста вопроса и внешних документов. |
 | Два Agent Skills | `scope-check` и `check-citations`. Метаданные открываются при просмотре каталога, инструкции читаются при вызове, скрипты работают в пределах своего каталога. |
-| Локальные MCP-инструменты | Калькулятор вызывает `calculate_egfr` через stdio и показывает рСКФ отдельно от чата. Цепочка `calculate_egfr` → `lookup_row` с подтверждением проверяется интеграционным тестом Harness. |
+| Два локальных MCP-инструмента | Отправьте в чате «Рассчитай учебную рСКФ» и подтвердите расчёт. Harness вызывает `calculate_egfr` и `lookup_row` через stdio. Число, код и строка таблицы видны в диалоге, оба вызова — в JSONL. Для расчёта используются значения из боковой панели. Отдельная кнопка «Сделать расчёт» показывает только число. |
 | Внешний PubMed MCP | После «Нет в базе» по вопросу в рамках темы покажите запрос и нажмите «Найти публикации в PubMed». Например, задайте вопрос о глифлозинах при ХБП на диализе. Локальный словарь собирает запрос без исходного текста. Показывается до пяти рекомендаций, систематических обзоров или метаанализов по релевантности. При нуле предлагается переформулировать вопрос. Выдача не меняет справочный ответ и корпус. |
 
 ---
@@ -34,7 +35,7 @@ python -m streamlit run practice3/app.py --server.address 127.0.0.1
 - web-приложение RxNorm + DailyMed: <http://127.0.0.1:4173/>;
 - MCP-лаборатория с `stdio`, Streamable HTTP/SSE и удалённым PubMed MCP, выбранным из каталога Glama.
 
-Система работает без LLM. Клинические калькуляторы детерминированы, а сведения о лекарствах поступают из [RxNorm](https://lhncbc.nlm.nih.gov/RxNav/APIs/RxNormAPIs.html) и [DailyMed](https://dailymed.nlm.nih.gov/dailymed/app-support-web-services.cfm).
+Оба интерфейса работают без языковой модели. Клинические калькуляторы детерминированы, а сведения о лекарствах поступают из [RxNorm](https://lhncbc.nlm.nih.gov/RxNav/APIs/RxNormAPIs.html) и [DailyMed](https://dailymed.nlm.nih.gov/dailymed/app-support-web-services.cfm). В первой части `lib/llm-adapter.mjs` содержит отдельно проверяемый адаптер для обработки уже найденных фрагментов.
 
 > Учебный информационный сервис. Клиническое решение принимает специалист.
 
@@ -67,13 +68,7 @@ python -m venv .venv
 .venv\Scripts\python -m clinical_mcp.launcher
 ```
 
-После установки последний запуск выполняется одной командой:
-
-```powershell
-.venv\Scripts\python -m clinical_mcp.launcher
-```
-
-Откройте <http://localhost:8501>. Launcher поднимает сетевой MCP на `:8000` и завершает его вместе с интерфейсом. PubMed MCP выбран по [карточке Glama](https://glama.ai/mcp/servers/cyanheads/pubmed-mcp-server), вызывается по указанному там публичному HTTPS-адресу и не требует локального процесса или API-ключа.
+Откройте <http://localhost:8501>. Команда поднимает сетевой MCP на `:8000` и завершает его вместе с интерфейсом. Чтобы запустить лабораторию параллельно с чатом, задайте `$env:STREAMLIT_SERVER_PORT = "8502"` перед запуском лаборатории и откройте <http://localhost:8502>. PubMed MCP выбран по [карточке Glama](https://glama.ai/mcp/servers/cyanheads/pubmed-mcp-server), вызывается по указанному там публичному HTTPS-адресу и не требует локального процесса или API-ключа.
 
 Локальные серверы слушают loopback-интерфейс `127.0.0.1` и недоступны другим устройствам сети. Адрес удалённого сервера можно заменить переменной `MCP_REMOTE_URL`.
 
@@ -90,6 +85,8 @@ python -m venv .venv
 .venv\Scripts\python -m clinical_mcp.network_server --transport sse
 ```
 
+Для отдельного SSE-сервера укажите `http://127.0.0.1:8000/sse` в поле MCP URL сетевого источника.
+
 Конфигурация для Cursor находится в [`.cursor/mcp.json`](.cursor/mcp.json).
 
 ## Демонстрация
@@ -97,11 +94,11 @@ python -m venv .venv
 1. `Локальный · stdio` → `calculate_bmi` → масса `70`, рост `175` → `22.9 кг/м²`.
 2. `Сетевой · Streamable HTTP` → `calculate_gcs` → `4`, `5`, `6` → `15 баллов`.
 3. `Внешний · PubMed MCP из Glama` → `pubmed_search_articles` → запрос `metformin chronic kidney disease`, `maxResults=5`, `summaryCount=3` → PMID, краткие сведения и ссылка PubMed.
-4. Откройте `JSON-RPC инспектор`: слева показан запрос `tools/call`, справа полный ответ удалённого сервера.
+4. Откройте `JSON-RPC инспектор`: слева показаны метод и аргументы, справа — результат, полученный SDK.
 
 ## Основное web-приложение
 
-Оно принимает до шести препаратов и учитывает возраст, СКФ, аллергии, диагнозы, беременность и лактацию. Результат состоит из проверяемых правил и фрагментов инструкций DailyMed.
+Для запуска требуется Node.js 22+. Приложение принимает до шести препаратов и учитывает возраст, СКФ, аллергии, диагнозы, беременность и лактацию. Результат состоит из проверяемых правил и фрагментов инструкций DailyMed.
 
 ```bash
 git clone https://github.com/bonbon612/ai-clinical-pharmacologist.git
@@ -131,13 +128,14 @@ npm run check
 ## Структура
 
 ```text
-clinical_mcp/       калькуляторы, MCP-серверы, клиент, sanitizer, launcher
-streamlit_app.py    интерфейс и JSON-RPC инспектор
-lib/                агенты RxNorm/DailyMed и клинические правила
-public/             основное web-приложение
-tests/              Node и Python тесты
-docs/               доклад, презентация, отчёт по практическому заданию 2
-server.mjs          HTTP API и локальный MCP
+lib/, public/       первая работа: агенты RxNorm/DailyMed и веб-интерфейс
+local-server.mjs   запуск первой работы
+server.mjs         её HTTP API и локальный MCP
+clinical_mcp/      вторая работа: калькуляторы, серверы и MCP-клиент
+streamlit_app.py   интерфейс второй работы и инспектор JSON-RPC
+practice3/         итоговый чат, корпус, индекс, Harness и скиллы
+tests/             проверки на Node.js и Python
+docs/              материалы первой и второй работ
 ```
 
 ## Материалы

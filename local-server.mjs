@@ -1,7 +1,49 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
-import {apiHandler} from './server.mjs';
-const port=Number(process.env.PORT||4173);
-const assets={'/':['index.html','text/html'],'/style.css':['style.css','text/css'],'/app.js':['app.js','text/javascript']};
-async function body(req){const chunks=[];for await(const chunk of req)chunks.push(chunk);return Buffer.concat(chunks)}
-http.createServer(async(req,res)=>{try{const u=new URL(req.url,'http://127.0.0.1:'+port);if(u.pathname.startsWith('/api/')){const raw=['GET','HEAD'].includes(req.method)?undefined:await body(req);const r=await apiHandler(new Request(u,{method:req.method,headers:req.headers,body:raw}));res.writeHead(r.status,Object.fromEntries(r.headers));res.end(await r.text());return;}const a=assets[u.pathname];if(!a){res.writeHead(404);res.end('Not found');return;}res.writeHead(200,{'Content-Type':a[1]+'; charset=utf-8'});res.end(await fs.readFile('public/'+a[0]));}catch(e){res.writeHead(500);res.end('Server error');}}).listen(port,'127.0.0.1',()=>console.log('Local: http://127.0.0.1:'+port));
+import { apiHandler } from './server.mjs';
+
+const host = '127.0.0.1';
+const port = Number(process.env.PORT || 4173);
+const origin = `http://${host}:${port}`;
+
+// Serve only the assets this page uses. API requests share the same origin.
+const assets = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/favicon.svg', ['favicon.svg', 'image/svg+xml']],
+]);
+
+async function readBody(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+http.createServer(async (request, response) => {
+  try {
+    const url = new URL(request.url, origin);
+    if (url.pathname.startsWith('/api/')) {
+      const body = ['GET', 'HEAD'].includes(request.method) ? undefined : await readBody(request);
+      const result = await apiHandler(new Request(url, { method: request.method, headers: request.headers, body }));
+      const content = await result.text();
+      response.writeHead(result.status, Object.fromEntries(result.headers));
+      response.end(content);
+      return;
+    }
+
+    const asset = assets.get(url.pathname);
+    if (!asset) {
+      response.writeHead(404);
+      response.end('Not found');
+      return;
+    }
+    const [filename, contentType] = asset;
+    const content = await fs.readFile(new URL(`./public/${filename}`, import.meta.url));
+    response.writeHead(200, { 'Content-Type': contentType });
+    response.end(content);
+  } catch {
+    response.writeHead(500);
+    response.end('Server error');
+  }
+}).listen(port, host, () => console.log(`Local: ${origin}`));

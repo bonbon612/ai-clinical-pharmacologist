@@ -20,6 +20,12 @@ TRACE_DIR = Path(__file__).resolve().parents[1] / "data" / "traces"
 MAX_STEPS = 12
 
 
+def is_calculation_request(question):
+    """Recognize an explicit chat command, without taking parameters from text."""
+    normalized = " ".join(question.casefold().split()).rstrip(".!?")
+    return bool(re.fullmatch(r"рассчитай(?:те)? (?:учебную )?р?скф", normalized))
+
+
 def schema(**properties):
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
@@ -151,6 +157,13 @@ class Harness:
             )
             if scope["reason"]:
                 raise Stop("scope", scope["reason"])
+            if is_calculation_request(question):
+                if demo is None:
+                    raise Stop("calculate_egfr", "Для расчёта нужны параметры калькулятора")
+                # The explicit command enters MCP directly. A local calculation
+                # neither searches the corpus nor sends its inputs to the model.
+                yield from self.calculate(demo)
+                return {"answer": [], "citations": [], "stop": None}
             self.hits = yield from self.turn("search", {"question": question, "minimum": minimum}, search,
                                              {"minimum": minimum})
             # A general kidney recommendation cannot ground an answer about
@@ -186,8 +199,6 @@ class Harness:
             if not check["ok"]:
                 raise Stop("check_citations", "Ссылки не прошли проверку")
 
-            if demo is not None:
-                yield from self.calculate(demo)
             return {"answer": parts, "citations": ids, "stop": None}
         except Stop as stop:
             return self.stopped(stop)

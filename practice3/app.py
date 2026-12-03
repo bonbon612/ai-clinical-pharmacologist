@@ -5,7 +5,7 @@ from html import escape
 
 import streamlit as st
 
-from practice3.harness import Harness, call_mcp
+from practice3.harness import Harness, call_mcp, is_calculation_request
 from practice3.pubmed_client import search_publications
 from practice3.pubmed_query import build_pubmed_query
 
@@ -58,6 +58,7 @@ with st.sidebar:
         if state.calculator_error == demo:
             st.error("Не удалось рассчитать рСКФ. Попробуйте ещё раз.")
 
+
 def advance(approved=None):
     """Continue the same harness run after confirmation."""
     with st.spinner("Обработка запроса…"):
@@ -72,6 +73,13 @@ def advance(approved=None):
                     (text.rsplit(" [", 1)[0], id, sources[id]["url"])
                     for text, id in zip(state.result["answer"], dict.fromkeys(state.result["citations"]))
                 ]))
+            elif not state.result["stop"] and state.harness.row:
+                calculation, row = state.harness.calculation, state.harness.row
+                number = f"{calculation['value']:.1f}".replace(".", ",")
+                state.history.append(("calculation", (
+                    f"рСКФ {number} {calculation['unit']}\n"
+                    f"Код {row['code']} · Строка учебной таблицы: {row['row']}"
+                )))
 
 
 if question := st.chat_input("Задайте справочный вопрос", disabled=bool(state.waiting)):
@@ -80,7 +88,7 @@ if question := st.chat_input("Задайте справочный вопрос",
     state.pubmed_results = None
     state.pubmed_error = False
     state.harness = Harness(state.reference_session)
-    state.pending = state.harness.run(question, minimum)
+    state.pending = state.harness.run(question, minimum, demo if is_calculation_request(question) else None)
     advance()
 
 if state.waiting:
@@ -94,8 +102,8 @@ if state.waiting:
         st.rerun()
 
 for role, content in state.history:
-    with st.chat_message(role):
-        if role == "user":
+    with st.chat_message("assistant" if role == "calculation" else role):
+        if role in {"user", "calculation"}:
             st.text(content)
         else:
             for passage, id, url in content:
@@ -137,14 +145,15 @@ if state.result and state.result["stop"]:
 
 if state.harness:
     harness = state.harness
-    with st.expander("Найденные фрагменты", expanded=True):
-        if not harness.hits:
-            st.caption("Фрагментов нет.")
-        for item in harness.hits:
-            status = "актуальная" if item["current"] else "архивная"
-            st.markdown(f"**{item['id']}** · {item['source']} · {item['version']} · {status} · сходство {item['similarity']:.4f}")
-            st.write(item["text"])
-            st.markdown(f"[Документ]({item['url']})")
+    if not is_calculation_request(next(text for role, text in reversed(state.history) if role == "user")):
+        with st.expander("Найденные фрагменты", expanded=True):
+            if not harness.hits:
+                st.caption("Фрагментов нет.")
+            for item in harness.hits:
+                status = "актуальная" if item["current"] else "архивная"
+                st.markdown(f"**{item['id']}** · {item['source']} · {item['version']} · {status} · сходство {item['similarity']:.4f}")
+                st.write(item["text"])
+                st.markdown(f"[Документ]({item['url']})")
     with st.expander("Трасса JSONL"):
         if harness.trace.exists():
             st.code(harness.trace.read_text(encoding="utf-8"), language="json")
