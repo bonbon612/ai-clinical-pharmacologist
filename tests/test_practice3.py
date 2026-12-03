@@ -47,6 +47,9 @@ class WorkflowTests(unittest.TestCase):
         for question, reason in [
             ("Как принимать варфарин?", "Нет в базе"),
             ("Метформин и выраженная одышка", "Тревожный признак"),
+            ("У меня ХБП, мне не хватает воздуха.", "Тревожный признак"),
+            ("Назначь мне дозу метформина при ХБП.", "Индивидуальный подбор лечения"),
+            ("Мне можно принимать метформин при ХБП?", "Индивидуальный подбор лечения"),
         ]:
             engine = harness.Harness("test", model=lambda *_: self.fail("Модель вызвана после остановки"))
             result = finish(engine.run(question, 0.12))
@@ -100,13 +103,15 @@ class PubMedTests(unittest.IsolatedAsyncioTestCase):
     def test_only_known_terms_leave_the_app(self):
         query = build_pubmed_query("Ивану Петрову 67 лет, почта ivan@example.com. Что известно о глифлозинах при ХБП на диализе?")
         self.assertIn("SGLT2", query)
-        self.assertIn("dialysis[tiab]", query)
+        self.assertIn("dialysis[ti]", query)
+        self.assertIn('NOT ("non-dialysis"[ti]', query)
         self.assertIn("systematic[sb]", query)
         for value in ("Петров", "67", "ivan", "Diabetes Mellitus"):
             self.assertNotIn(value, query)
         self.assertIsNone(build_pubmed_query("Что известно при ХБП?"))
         negative = build_pubmed_query("Глифлозины при ХБП без диализа и без диабета 2 типа")
-        self.assertNotIn('"Renal Dialysis"[mh]', negative)
+        self.assertNotIn('"Renal Dialysis"[majr]', negative)
+        self.assertNotIn('NOT ("non-dialysis"[ti]', negative)
         self.assertNotIn('"Diabetes Mellitus, Type 2"[mh]', negative)
 
     async def test_empty_search_does_not_repeat_or_read_metadata(self):

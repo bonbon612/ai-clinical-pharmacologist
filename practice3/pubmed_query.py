@@ -3,6 +3,8 @@ import re
 
 CKD = '"Renal Insufficiency, Chronic"[mh] OR "chronic kidney disease"[tiab] OR CKD[tiab]'
 ARTICLE_TYPES = 'guideline[pt] OR "practice guideline"[pt] OR systematic[sb] OR "meta-analysis"[pt]'
+DIALYSIS = 'dialysis[ti] OR hemodialysis[ti] OR haemodialysis[ti] OR "Renal Dialysis"[majr]'
+NON_DIALYSIS_TITLES = '"non-dialysis"[ti] OR nondialysis[ti] OR "not on dialysis"[ti] OR "not requiring dialysis"[ti]'
 
 # Each expression recognizes a concept locally. Only the fixed right-hand
 # strings may be sent over the network, never any matched user substring.
@@ -37,7 +39,7 @@ TOPICS = (
     (r"возобнов\w*|отмен\w*|discontinuation", '"drug discontinuation"[tiab] OR "drug withdrawal"[tiab]'),
 )
 QUALIFIERS = (
-    (r"диализ\w*|гемодиализ\w*|dialysis", '"Renal Dialysis"[mh] OR dialysis[tiab] OR hemodialysis[tiab]'),
+    (r"диализ\w*|гемодиализ\w*|dialysis|hemodialysis|haemodialysis", DIALYSIS),
     (r"диабет\w* (?:2|второго) тип\w*|диабет\w* 2|сд\s?2|type 2 diabetes|t2dm",
      '"Diabetes Mellitus, Type 2"[mh] OR "type 2 diabetes"[tiab]'),
     (r"без диабет\w*|без сахарного диабет\w*|без сд\s?2|without diabetes|недиабетическ\w*",
@@ -75,4 +77,8 @@ def build_pubmed_query(question):
     if not (drugs or topics):
         return None
     qualifiers = qualifiers_in(question)
-    return " AND ".join(f"({clause})" for clause in [*drugs, *topics, CKD, *qualifiers, ARTICLE_TYPES])
+    query = " AND ".join(f"({clause})" for clause in [*drugs, *topics, CKD, *qualifiers, ARTICLE_TYPES])
+    if DIALYSIS in qualifiers:
+        # A passing mention in the abstract often describes an excluded population.
+        query += f" NOT ({NON_DIALYSIS_TITLES})"
+    return query
