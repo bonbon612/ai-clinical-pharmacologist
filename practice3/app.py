@@ -158,15 +158,14 @@ def show_drug_label(result, active_selection=None):
     else:
         st.text(f"{drug['name']} · RxCUI {drug['rxcui']}")
         st.caption(f"Найдено инструкций DailyMed: {result['total']}. Показано: {len(result['labels'])}.")
-    st.dataframe(
-        [
-            {"Название": label["title"], "SET ID": label["set_id"],
-             "DailyMed": f"https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid={label['set_id']}"}
-            for label in result["labels"]
-        ],
-        hide_index=True,
-        column_config={"DailyMed": st.column_config.LinkColumn(display_text="Открыть инструкцию")},
-    )
+    for label in result["labels"]:
+        with st.container(border=True):
+            st.text(label["title"])
+            st.caption(f"SET ID {label['set_id']}")
+            st.link_button(
+                "Открыть в DailyMed",
+                f"https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid={label['set_id']}",
+            )
 
 
 last_user_index = max((index for index, (role, _) in enumerate(state.history) if role == "user"), default=-1)
