@@ -11,6 +11,11 @@ def is_calculation_request(question):
     return bool(COMMAND.match(question))
 
 
+def is_calculation_form_request(question):
+    command = COMMAND.match(question)
+    return bool(command and not question[command.end():].strip(" :;,.!?\t\r\n"))
+
+
 def parse_calculation_request(question):
     command = COMMAND.match(question)
     if not command:
@@ -30,13 +35,17 @@ def parse_calculation_request(question):
     if fields.keys() != {"возраст", "пол", "креатинин"}:
         raise ValueError(f"Укажите возраст, пол и креатинин. Пример: {EXAMPLE}")
 
-    age = re.fullmatch(r"([0-9]{1,3})(?:\s+(?:лет|года?|г\.))?", fields["возраст"])
+    return parse_calculation_fields(fields["возраст"], fields["пол"], fields["креатинин"])
+
+
+def parse_calculation_fields(age_text, sex_text, creatinine_text):
+    age = re.fullmatch(r"([0-9]{1,3})(?:\s+(?:лет|года?|г\.))?", age_text.strip().casefold())
     if not age:
         raise ValueError("Укажите возраст целым числом в годах.")
-    sex = SEX_VALUES.get(fields["пол"])
+    sex = SEX_VALUES.get(sex_text.strip().casefold())
     if sex is None:
         raise ValueError("Укажите пол: мужской или женский.")
-    creatinine = re.fullmatch(r"([0-9]{1,3}(?:[.,][0-9]+)?)(?:\s*мг\s*/\s*дл)?", fields["креатинин"])
+    creatinine = re.fullmatch(r"([0-9]{1,3}(?:[.,][0-9]+)?)(?:\s*мг\s*/\s*дл)?", creatinine_text.strip().casefold())
     if not creatinine:
         raise ValueError("Укажите креатинин числом в мг/дл, например 1,5 мг/дл.")
     return {

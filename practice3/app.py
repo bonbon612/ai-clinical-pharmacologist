@@ -3,9 +3,9 @@ import uuid
 
 import streamlit as st
 
-from practice3.egfr_request import is_calculation_request
+from practice3.egfr_request import is_calculation_request, parse_calculation_fields
 from practice3.drug_label_request import is_label_request, recognize_products
-from practice3.harness import Harness
+from practice3.harness import Harness, validate_calculation_arguments
 
 st.set_page_config(page_title="Лекарства при ХБП")
 # Keep the viewport still when new messages move the browser's scroll anchor.
@@ -48,11 +48,11 @@ def show_fragments(hits):
             st.markdown(f"[Документ]({item['url']})")
 
 
-def advance(approved=None):
-    """Continue the same harness run after confirmation."""
+def advance(response=None):
+    """Continue the same harness run with form values or a decision."""
     with st.spinner("Обработка запроса…"):
         try:
-            state.waiting = state.pending.send(approved)
+            state.waiting = state.pending.send(response)
         except StopIteration as finished:
             state.result = finished.value
             if not state.label_lookup:
@@ -94,6 +94,8 @@ if submitted_question:
     state.question_number += 1
     state.history.append(("user", submitted_question))
     start(submitted_question)
+    if state.waiting == "calculation_inputs":
+        st.rerun()
 
 
 def product_description(args):
@@ -107,7 +109,30 @@ def product_description(args):
     return " · ".join(description)
 
 
-if state.waiting:
+if state.waiting == "calculation_inputs":
+    with after_fragments.form(key=f"egfr-form-{state.question_number}"):
+        age = st.text_input("Возраст, лет", placeholder="67")
+        sex = st.selectbox("Пол", ["Мужской", "Женский"], index=None, placeholder="Выберите пол")
+        creatinine = st.text_input("Креатинин, мг/дл", placeholder="1,5")
+        actions = st.columns(2)
+        calculate = actions[0].form_submit_button("Рассчитать рСКФ")
+        cancel = actions[1].form_submit_button("Отмена")
+        if calculate:
+            try:
+                arguments = parse_calculation_fields(age, sex or "", creatinine)
+                validate_calculation_arguments(arguments)
+            except ValueError as exc:
+                st.warning(str(exc))
+            else:
+                advance(arguments)
+                # Submitting the form is the user's approval of these values.
+                if state.waiting == "calculate_egfr":
+                    advance(True)
+                st.rerun()
+        if cancel:
+            advance()
+            st.rerun()
+elif state.waiting:
     confirmation = "Подтвердить расчёт"
     if state.waiting == "calculate_egfr":
         st.warning("Шаг calculate_egfr приостановлен. Подтвердите параметры расчёта рСКФ.")

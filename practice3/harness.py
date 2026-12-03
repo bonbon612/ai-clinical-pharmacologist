@@ -12,7 +12,7 @@ from mcp.client import Client
 
 from . import skill_loader
 from .drug_label_request import is_label_request, normalize_drug_spelling, parse_label_request, recognize_products
-from .egfr_request import is_calculation_request, parse_calculation_request
+from .egfr_request import is_calculation_form_request, is_calculation_request, parse_calculation_request
 from .index import search
 from .model import answer_schema, generate_answer
 from .pubmed_client import search_publications
@@ -48,6 +48,13 @@ REGISTRY = {
         form={"enum": [None, "tablet", "immediate_release_tablet", "extended_release_tablet", "capsule"]},
     ),
 }
+
+
+def validate_calculation_arguments(arguments):
+    try:
+        validate(arguments, REGISTRY["calculate_egfr"])
+    except ValidationError as exc:
+        raise ValueError("Допустимый возраст — от 18 до 120 лет, креатинин — от 0,2 до 20 мг/дл.") from exc
 
 
 async def call_mcp(name, args):
@@ -229,12 +236,15 @@ class Harness:
                 return {"answer": [], "citations": [], "stop": None}
             if is_calculation_request(question):
                 try:
-                    arguments = parse_calculation_request(question)
-                    validate(arguments, REGISTRY["calculate_egfr"])
+                    if is_calculation_form_request(question):
+                        arguments = yield "calculation_inputs"
+                        if arguments is None:
+                            raise Stop("calculate_egfr", "Расчёт отменён.")
+                    else:
+                        arguments = parse_calculation_request(question)
+                    validate_calculation_arguments(arguments)
                 except ValueError as exc:
                     raise Stop("calculate_egfr", str(exc)) from exc
-                except ValidationError as exc:
-                    raise Stop("calculate_egfr", "Допустимый возраст — от 18 до 120 лет, креатинин — от 0,2 до 20 мг/дл.") from exc
                 # The explicit command enters MCP directly. A local calculation
                 # neither searches the corpus nor sends its inputs to the model.
                 yield from self.calculate(arguments)

@@ -103,9 +103,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(rows[-1]["result"]["value"], 50.7)
         self.assertEqual(rows[-1]["arguments"], {"fields": ["age", "creatinine", "sex"]})
 
+    def test_short_calculation_command_waits_for_form_values_and_approval(self):
+        engine = harness.Harness("calculation-form", mcp=lambda *_: self.fail("MCP вызван без подтверждения"))
+        pending = engine.run("Рассчитай рСКФ", 0.12)
+        self.assertEqual(next(pending), "calculation_inputs")
+        arguments = {"age": 67, "sex": "male", "creatinine": 1.5}
+        self.assertEqual(pending.send(arguments), "calculate_egfr")
+        self.assertEqual(engine.calculation_arguments, arguments)
+        self.assertEqual(finish(pending, False)["stop"]["step"], "calculate_egfr")
+
     def test_missing_invalid_or_duplicate_calculator_fields_stop_without_mcp(self):
         examples = (
-            ("Рассчитай рСКФ", "Укажите возраст"),
+            ("Рассчитай рСКФ: возраст 67", "Укажите возраст"),
             ("Рассчитай рСКФ: пол женский; креатинин 1,5; возраст 140", "от 18 до 120"),
             ("Рассчитай рСКФ: возраст 67, пол мужской, креатинин 90 мкмоль/л", "мг/дл"),
             ("Рассчитай рСКФ: возраст 67; пол мужской; возраст 68; креатинин 1.5", "указано дважды"),
