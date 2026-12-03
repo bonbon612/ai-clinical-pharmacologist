@@ -34,7 +34,7 @@ with st.sidebar:
         st.subheader("Калькулятор рСКФ")
         demo = {
             "age": st.number_input("Возраст, лет", 18, 120, 67),
-            "sex": st.selectbox("Пол для формулы", ["male", "female"],
+            "sex": st.selectbox("Пол", ["male", "female"],
                                 format_func={"male": "Мужской", "female": "Женский"}.get),
             "creatinine": st.number_input("Креатинин, мг/дл", 0.2, 20.0, 1.5, 0.1),
         }
