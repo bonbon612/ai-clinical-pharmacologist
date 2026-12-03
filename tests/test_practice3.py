@@ -57,7 +57,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn(reason, result["stop"]["reason"])
             self.assertEqual(result["answer"], [])
 
-    def test_approval_resumes_the_same_run_and_traces_both_tools(self):
+    def test_approval_resumes_the_same_run_and_traces_calculation(self):
         calls = []
 
         async def call(name, arguments):
@@ -70,17 +70,17 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(engine.calculation_arguments, {"age": 67, "sex": "male", "creatinine": 1.5})
         self.assertIsNone(finish(pending, True)["stop"])
-        self.assertEqual(calls, ["calculate_egfr", "lookup_row"])
-        self.assertEqual(engine.row["code"], "EGFR-04")
+        self.assertEqual(calls, ["calculate_egfr"])
         rows = [json.loads(line) for line in engine.trace.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(sum(row["tool"] == "scope" for row in rows), 1)
         self.assertNotIn("search", {row["tool"] for row in rows})
         self.assertEqual(engine.calculation["value"], 50.7)
-        self.assertTrue(any(row["tool"] == "lookup_row" and row["result"]["row_code"] == "EGFR-04" for row in rows))
+        self.assertEqual(rows[-1]["tool"], "calculate_egfr")
+        self.assertEqual(rows[-1]["result"]["value"], 50.7)
 
     def test_missing_invalid_or_duplicate_calculator_fields_stop_without_mcp(self):
         examples = (
-            ("Рассчитай учебную рСКФ", "Укажите возраст"),
+            ("Рассчитай рСКФ", "Укажите возраст"),
             ("Рассчитай рСКФ: пол женский; креатинин 1,5; возраст 140", "от 18 до 120"),
             ("Рассчитай рСКФ: возраст 67, пол мужской, креатинин 90 мкмоль/л", "мг/дл"),
             ("Рассчитай рСКФ: возраст 67; пол мужской; возраст 68; креатинин 1.5", "указано дважды"),
@@ -106,11 +106,11 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             skill_loader.run_script("scope-check", "../../check-citations/scripts/check.py", {})
 
-    def test_server_publishes_exactly_two_strict_tools(self):
+    def test_server_publishes_strict_calculator(self):
         async def check():
             async with Client(server) as client:
                 tools = (await client.list_tools()).tools
-            self.assertEqual({tool.name for tool in tools}, {"calculate_egfr", "lookup_row"})
+            self.assertEqual({tool.name for tool in tools}, {"calculate_egfr"})
             self.assertTrue(all(tool.input_schema["additionalProperties"] is False for tool in tools))
 
         asyncio.run(check())

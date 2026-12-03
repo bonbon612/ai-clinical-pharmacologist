@@ -39,7 +39,6 @@ REGISTRY = {
     "calculate_egfr": schema(age={"type": "integer", "minimum": 18, "maximum": 120},
                              sex={"enum": ["female", "male"]},
                              creatinine={"type": "number", "minimum": 0.2, "maximum": 20}),
-    "lookup_row": schema(value={"type": "number", "minimum": 0}),
 }
 
 
@@ -77,7 +76,6 @@ class Harness:
         self.hits = []
         self.calculation_arguments = None
         self.calculation = None
-        self.row = None
 
     def record(self, tool, args=None, result=None, stop=None):
         self.trace.parent.mkdir(parents=True, exist_ok=True)
@@ -112,28 +110,18 @@ class Harness:
         summary = after_external_read(value)
         if name == "calculate_egfr":
             summary["value"] = float(value["value"])
-        elif name == "lookup_row":
-            code = value["code"]
-            if code not in {"EGFR-01", "EGFR-02", "EGFR-03", "EGFR-04", "EGFR-05", "EGFR-06"}:
-                raise Stop(name, "Неизвестный код строки MCP")
-            summary["row_code"] = code
         elif name == "check_citations":
             summary["ok"] = bool(value["ok"])
         self.record(name, safe, summary)
         return value
 
     def calculate(self, arguments):
-        """Run the two MCP steps for an approved calculation in the chat."""
+        """Call the MCP calculator after confirmation in the chat."""
         self.calculation_arguments = arguments
         self.calculation = yield from self.turn(
             "calculate_egfr", arguments,
             lambda **args: asyncio.run(asyncio.wait_for(self.mcp("calculate_egfr", args), timeout=12)),
             arguments,
-        )
-        value = self.calculation["value"]
-        self.row = yield from self.turn(
-            "lookup_row", {"value": value},
-            lambda **args: asyncio.run(asyncio.wait_for(self.mcp("lookup_row", args), timeout=12)), {"value": value},
         )
 
     def stopped(self, stop):

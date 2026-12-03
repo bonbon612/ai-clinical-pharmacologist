@@ -43,16 +43,13 @@ def advance(approved=None):
                     (text.rsplit(" [", 1)[0], id, sources[id]["url"])
                     for text, id in zip(state.result["answer"], dict.fromkeys(state.result["citations"]))
                 ]))
-            elif not state.result["stop"] and state.harness.row:
-                calculation, row = state.harness.calculation, state.harness.row
+            elif not state.result["stop"] and state.harness.calculation:
+                calculation = state.harness.calculation
                 number = f"{calculation['value']:.1f}".replace(".", ",")
-                state.history.append(("calculation", (
-                    f"рСКФ {number} {calculation['unit']}\n"
-                    f"Код {row['code']} · Строка учебной таблицы: {row['row']}"
-                )))
+                state.history.append(("calculation", f"рСКФ {number} {calculation['unit']}"))
 
 
-if question := st.chat_input("Задайте вопрос или напишите «Рассчитай учебную рСКФ»", disabled=bool(state.waiting)):
+if question := st.chat_input("Задайте вопрос или напишите «Рассчитай рСКФ»", disabled=bool(state.waiting)):
     state.history.append(("user", question))
     state.result = None
     state.pubmed_results = None
