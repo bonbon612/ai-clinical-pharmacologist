@@ -5,7 +5,7 @@ import uuid
 import streamlit as st
 
 from practice3.egfr_request import is_calculation_request
-from practice3.drug_label_request import is_label_request
+from practice3.drug_label_request import is_label_request, recognize_products
 from practice3.harness import Harness
 from practice3.pubmed_client import search_publications
 from practice3.pubmed_query import build_pubmed_query
@@ -24,6 +24,9 @@ if "reference_session" not in state:
     state.result = None
 state.setdefault("pubmed_results", None)
 state.setdefault("pubmed_error", False)
+state.setdefault("label_lookup", False)
+state.setdefault("reference_result", state.result)
+state.setdefault("reference_hits", state.harness.hits if state.harness else [])
 
 with st.sidebar:
     st.subheader("Поиск по базе")
@@ -37,6 +40,9 @@ def advance(approved=None):
             state.waiting = state.pending.send(approved)
         except StopIteration as finished:
             state.result = finished.value
+            if not state.label_lookup:
+                state.reference_result = state.result
+                state.reference_hits = state.harness.hits
             state.waiting = state.pending = None
             if state.result["answer"]:
                 sources = {row["id"]: row for row in state.harness.hits}
@@ -52,14 +58,34 @@ def advance(approved=None):
                 state.history.append(("drug_label", state.harness.drug_label))
 
 
+def start(question, label_product=None):
+    state.result = None
+    state.label_lookup = label_product is not None
+    if not state.label_lookup:
+        state.reference_result = None
+        state.reference_hits = []
+        state.pubmed_results = None
+        state.pubmed_error = False
+    state.harness = Harness(state.reference_session)
+    state.pending = state.harness.run(question, minimum, label_product=label_product)
+    advance()
+
+
 if question := st.chat_input("Задайте вопрос, рассчитайте рСКФ или найдите инструкцию", disabled=bool(state.waiting)):
     state.history.append(("user", question))
-    state.result = None
-    state.pubmed_results = None
-    state.pubmed_error = False
-    state.harness = Harness(state.reference_session)
-    state.pending = state.harness.run(question, minimum)
-    advance()
+    start(question)
+
+
+def product_description(args):
+    forms = {"tablet": "таблетки", "immediate_release_tablet": "обычные таблетки",
+             "extended_release_tablet": "пролонгированные таблетки", "capsule": "капсулы"}
+    description = [args["identifier"]]
+    if args["strength_mg"] is not None:
+        description.append(f"{args['strength_mg']:g} мг")
+    if args["form"]:
+        description.append(forms[args["form"]])
+    return " · ".join(description)
+
 
 if state.waiting:
     confirmation = "Подтвердить расчёт"
@@ -71,15 +97,7 @@ if state.waiting:
         st.caption(f"Возраст: {args['age']} лет · Пол: {sex} · Креатинин: {creatinine} мг/дл")
     elif state.waiting == "find_drug_label":
         st.warning("Шаг find_drug_label приостановлен. Подтвердите поиск в RxNorm и DailyMed.")
-        args = state.harness.drug_label_arguments
-        forms = {"tablet": "таблетки", "immediate_release_tablet": "обычные таблетки",
-                 "extended_release_tablet": "пролонгированные таблетки", "capsule": "капсулы"}
-        description = [args["identifier"]]
-        if args["strength_mg"] is not None:
-            description.append(f"{args['strength_mg']:g} мг")
-        if args["form"]:
-            description.append(forms[args["form"]])
-        st.text(" · ".join(description))
+        st.text(product_description(state.harness.drug_label_arguments))
         confirmation = "Подтвердить поиск"
     yes, no = st.columns(2)
     if yes.button(confirmation):
@@ -121,8 +139,12 @@ for role, content in state.history:
                 st.write(passage)
                 st.markdown(f"[{id}]({url})")
 
-if state.result and state.result["stop"]:
+if state.label_lookup and state.result and state.result["stop"]:
     stop = state.result["stop"]
+    st.warning(f"{stop['reason']} · Шаг {stop['step']}")
+
+if state.reference_result and state.reference_result["stop"]:
+    stop = state.reference_result["stop"]
     st.warning(f"{stop['reason']} · Шаг {stop['step']}")
     if stop["reason"] == "Нет в базе" and stop["step"] in {"search", "select_fragments"}:
         last_question = next(content for role, content in reversed(state.history) if role == "user")
@@ -132,7 +154,7 @@ if state.result and state.result["stop"]:
         else:
             with st.expander("Запрос, который будет отправлен в PubMed"):
                 st.code(query, language=None, wrap_lines=True)
-            if st.button("Найти публикации в PubMed"):
+            if st.button("Найти публикации в PubMed", disabled=bool(state.waiting)):
                 state.pubmed_results = None
                 state.pubmed_error = False
                 with st.spinner("Поиск публикаций…"):
@@ -157,11 +179,19 @@ if state.result and state.result["stop"]:
 if state.harness:
     harness = state.harness
     question = next(text for role, text in reversed(state.history) if role == "user")
+    stop = state.reference_result["stop"] if state.reference_result else None
+    scope_blocked = stop and stop["step"] == "scope" and stop["reason"] != "Нет в базе"
+    if not (is_calculation_request(question) or is_label_request(question)):
+        if not state.waiting and not scope_blocked:
+            for index, product in enumerate(recognize_products(question)):
+                if st.button(f"Открыть инструкцию · {product_description(product)}", key=f"instruction-{index}"):
+                    start(question, label_product=product)
+                    st.rerun()
     if not (is_calculation_request(question) or is_label_request(question)):
         with st.expander("Найденные фрагменты", expanded=True):
-            if not harness.hits:
+            if not state.reference_hits:
                 st.caption("Фрагментов нет.")
-            for item in harness.hits:
+            for item in state.reference_hits:
                 status = "актуальная" if item["current"] else "архивная"
                 st.markdown(f"**{item['id']}** · {item['source']} · {item['version']} · {status} · сходство {item['similarity']:.4f}")
                 st.write(item["text"])

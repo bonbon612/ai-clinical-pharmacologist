@@ -9,6 +9,7 @@ from mcp.client import Client
 
 from practice3 import harness, skill_loader
 from practice3.drug_label_request import EXAMPLE as LABEL_EXAMPLE
+from practice3.drug_label_request import is_label_request, parse_label_request, recognize_products
 from practice3.egfr_request import EXAMPLE
 from practice3.mcp_server import server
 from practice3.pubmed_client import search_publications
@@ -125,6 +126,16 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(rows[-1]["result"]["matches"], 2)
         self.assertNotIn("identifier", rows[-1]["arguments"])
 
+    def test_short_label_commands_preserve_reference_questions(self):
+        for question, strength in (("инструкция метформин", None), ("инструкция метформин 500 мг", 500.0)):
+            self.assertTrue(is_label_request(question))
+            self.assertEqual(parse_label_request(question), {"identifier": "metformin", "strength_mg": strength, "form": None})
+            engine = harness.Harness("short-label")
+            pending = engine.run(question, 0.12)
+            self.assertEqual(next(pending), "find_drug_label")
+            self.assertEqual(finish(pending, False)["stop"]["reason"], "Действие отклонено")
+        self.assertFalse(is_label_request("Инструкция к метформину: что сказано о сниженной рСКФ?"))
+
     def test_server_publishes_two_strict_tools(self):
         async def check():
             async with Client(server) as client:
@@ -133,6 +144,28 @@ class WorkflowTests(unittest.TestCase):
             self.assertTrue(all(tool.input_schema["additionalProperties"] is False for tool in tools))
 
         asyncio.run(check())
+
+    def test_instruction_offer_uses_only_recognized_product_details(self):
+        question = ("Что известно о Глюкофаже 500 мг, пролонгированные таблетки и эликвисе 2,5 мг "
+                    "при ХБП? Моя почта user@example.com.")
+        products = recognize_products(question)
+        self.assertEqual(products, [
+            {"identifier": "glucophage", "strength_mg": 500.0, "form": "extended_release_tablet"},
+            {"identifier": "eliquis", "strength_mg": 2.5, "form": None},
+        ])
+        self.assertEqual(recognize_products("Глифлозины и неизвестное название"), [])
+        self.assertIsNone(recognize_products("метформин 500 мг/дл")[0]["strength_mg"])
+        mcp = AsyncMock(return_value={"status": "not_found"})
+        engine = harness.Harness("instruction-button", mcp=mcp)
+        pending = engine.run(question, 0.12, label_product=products[0])
+        self.assertEqual(next(pending), "find_drug_label")
+        mcp.assert_not_called()
+        self.assertIsNone(finish(pending, True)["stop"])
+        mcp.assert_awaited_once_with("find_drug_label", products[0])
+        blocked = harness.Harness("blocked-instruction", mcp=mcp)
+        result = finish(blocked.run(question + " Не хватает воздуха.", 0.12, label_product=products[0]))
+        self.assertIn("Тревожный признак", result["stop"]["reason"])
+        mcp.assert_awaited_once()
 
 
 class PubMedTests(unittest.IsolatedAsyncioTestCase):

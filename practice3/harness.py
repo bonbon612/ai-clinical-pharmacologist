@@ -11,7 +11,7 @@ from mcp import StdioServerParameters
 from mcp.client import Client
 
 from . import skill_loader
-from .drug_label_request import is_label_request, parse_label_request
+from .drug_label_request import is_label_request, parse_label_request, recognize_products
 from .egfr_request import is_calculation_request, parse_calculation_request
 from .index import search
 from .model import select_fragments
@@ -146,15 +146,15 @@ class Harness:
         self.record(stop.tool, stop=str(stop))
         return {"answer": [], "citations": [], "stop": {"step": stop.tool, "reason": str(stop)}}
 
-    def run(self, question, minimum):
-        """One question per run. Explicit commands enter MCP after approval."""
+    def run(self, question, minimum, *, label_product=None):
+        """Run one question or an instruction lookup selected for that question."""
         try:
             # Load level 1 and read level 2 only for the two fixed workflow steps.
             yield from self.turn("scan", {}, skill_loader.scan)
             yield from self.turn("catalog", {}, skill_loader.catalog)
             for name in ("scope-check", "check-citations"):
                 yield from self.turn("read_skill", {"name": name}, skill_loader.read_skill, {"name": name})
-            label_request = is_label_request(question)
+            label_request = label_product is not None or is_label_request(question)
             scope = yield from self.turn(
                 "scope", {"question": question, "label_request": label_request},
                 lambda **data: skill_loader.run_script("scope-check", "classify.py", data),
@@ -163,7 +163,11 @@ class Harness:
                 raise Stop("scope", scope["reason"])
             if label_request:
                 try:
-                    self.drug_label_arguments = parse_label_request(question)
+                    if label_product is None:
+                        label_product = parse_label_request(question)
+                    elif label_product not in recognize_products(question):
+                        raise ValueError("Препарат не распознан в вопросе.")
+                    self.drug_label_arguments = label_product
                 except ValueError as exc:
                     raise Stop("find_drug_label", str(exc)) from exc
                 self.drug_label = yield from self.turn(
