@@ -22,17 +22,22 @@ if "reference_session" not in state:
     state.result = None
 state.setdefault("pubmed_results", None)
 state.setdefault("pubmed_error", False)
+state.setdefault("standalone_calculation", False)
 
 with st.sidebar:
     minimum = st.slider("Минимальное сходство", 0.0, 1.0, 0.12, 0.01)
     demo = None
-    if st.checkbox("Учебный расчёт рСКФ через MCP"):
+    start_calculation = False
+    pending = bool(state.waiting)
+    if st.checkbox("Учебный расчёт рСКФ через MCP", disabled=pending):
         demo = {
-            "age": st.number_input("Возраст, лет", 18, 120, 67),
+            "age": st.number_input("Возраст, лет", 18, 120, 67, disabled=pending),
             "sex": st.selectbox("Пол для формулы", ["male", "female"],
-                                format_func={"male": "Мужской", "female": "Женский"}.get),
-            "creatinine": st.number_input("Креатинин, мг/дл", 0.2, 20.0, 1.5, 0.1),
+                                format_func={"male": "Мужской", "female": "Женский"}.get, disabled=pending),
+            "creatinine": st.number_input("Креатинин, мг/дл", 0.2, 20.0, 1.5, 0.1, disabled=pending),
         }
+        start_calculation = st.button("Рассчитать рСКФ", disabled=pending)
+    sidebar_result = st.empty()
 
 
 def advance(approved=None):
@@ -51,24 +56,36 @@ def advance(approved=None):
                 ]))
 
 
-if question := st.chat_input("Задайте справочный вопрос", disabled=bool(state.waiting)):
-    state.history.append(("user", question))
+def begin(*, standalone):
     state.result = None
     state.pubmed_results = None
     state.pubmed_error = False
     state.harness = Harness(state.reference_session)
+    state.standalone_calculation = standalone
+
+
+if start_calculation:
+    begin(standalone=True)
+    state.pending = state.harness.run_calculation(demo)
+    advance()
+    st.rerun()
+
+if question := st.chat_input("Задайте справочный вопрос", disabled=bool(state.waiting)):
+    state.history.append(("user", question))
+    begin(standalone=False)
     state.pending = state.harness.run(question, minimum, demo)
     advance()
 
 if state.waiting:
-    st.warning(f"Шаг {state.waiting} приостановлен. Требуется подтверждение расчёта.")
-    yes, no = st.columns(2)
-    if yes.button("Подтвердить расчёт"):
-        advance(True)
-        st.rerun()
-    if no.button("Отклонить"):
-        advance(False)
-        st.rerun()
+    approval_area = sidebar_result.container() if state.standalone_calculation else st.container()
+    with approval_area:
+        st.warning(f"Шаг {state.waiting} приостановлен. Требуется подтверждение расчёта.")
+        if st.button("Подтвердить расчёт"):
+            advance(True)
+            st.rerun()
+        if st.button("Отклонить"):
+            advance(False)
+            st.rerun()
 
 for role, content in state.history:
     with st.chat_message(role):
@@ -115,17 +132,24 @@ if state.result and state.result["stop"]:
 if state.harness:
     harness = state.harness
     if state.result and not state.result["stop"] and harness.row:
-        st.subheader("Результаты MCP")
-        st.write(f"рСКФ {harness.calculation['value']} {harness.calculation['unit']}")
-        st.text(f"Код {harness.row['code']} · Строка учебной таблицы рСКФ: {harness.row['row']}")
-    with st.expander("Найденные фрагменты", expanded=True):
-        if not harness.hits:
-            st.caption("Фрагментов нет.")
-        for item in harness.hits:
-            status = "актуальная" if item["current"] else "архивная"
-            st.markdown(f"**{item['id']}** · {item['source']} · {item['version']} · {status} · сходство {item['similarity']:.4f}")
-            st.write(item["text"])
-            st.markdown(f"[Документ]({item['url']})")
+        # A sidebar result belongs to the submitted values, not to subsequent edits.
+        if demo == harness.calculation_input:
+            with sidebar_result.container():
+                st.metric("рСКФ", f"{harness.calculation['value']} {harness.calculation['unit']}")
+                st.caption(f"{harness.row['code']} · {harness.row['row']}")
+        if not state.standalone_calculation:
+            st.subheader("Результаты MCP")
+            st.write(f"рСКФ {harness.calculation['value']} {harness.calculation['unit']}")
+            st.text(f"Код {harness.row['code']} · Строка учебной таблицы рСКФ: {harness.row['row']}")
+    if not state.standalone_calculation:
+        with st.expander("Найденные фрагменты", expanded=True):
+            if not harness.hits:
+                st.caption("Фрагментов нет.")
+            for item in harness.hits:
+                status = "актуальная" if item["current"] else "архивная"
+                st.markdown(f"**{item['id']}** · {item['source']} · {item['version']} · {status} · сходство {item['similarity']:.4f}")
+                st.write(item["text"])
+                st.markdown(f"[Документ]({item['url']})")
     with st.expander("Трасса JSONL"):
         if harness.trace.exists():
             st.code(harness.trace.read_text(encoding="utf-8"), language="json")

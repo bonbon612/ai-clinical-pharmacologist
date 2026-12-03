@@ -74,6 +74,7 @@ class Harness:
         self.policy = json.loads(POLICY.read_text(encoding="utf-8"))
         self.step = 0
         self.hits = []
+        self.calculation_input = None
         self.calculation = None
         self.row = None
 
@@ -119,6 +120,31 @@ class Harness:
             summary["ok"] = bool(value["ok"])
         self.record(name, safe, summary)
         return value
+
+    def calculate(self, demo):
+        """Use the same approved MCP steps with or without a question."""
+        self.calculation = yield from self.turn(
+            "calculate_egfr", demo,
+            lambda **args: asyncio.run(asyncio.wait_for(self.mcp("calculate_egfr", args), timeout=12)), demo,
+        )
+        value = self.calculation["value"]
+        self.row = yield from self.turn(
+            "lookup_row", {"value": value},
+            lambda **args: asyncio.run(asyncio.wait_for(self.mcp("lookup_row", args), timeout=12)), {"value": value},
+        )
+        self.calculation_input = demo.copy()
+
+    def stopped(self, stop):
+        self.step += 1
+        self.record(stop.tool, stop=str(stop))
+        return {"answer": [], "citations": [], "stop": {"step": stop.tool, "reason": str(stop)}}
+
+    def run_calculation(self, demo):
+        try:
+            yield from self.calculate(demo)
+            return {"answer": [], "citations": [], "stop": None}
+        except Stop as stop:
+            return self.stopped(stop)
 
     def run(self, question, minimum, demo=None):
         """One question per run. Only approved calculations enter the MCP path."""
@@ -170,17 +196,7 @@ class Harness:
                 raise Stop("check_citations", "Ссылки не прошли проверку")
 
             if demo is not None:
-                self.calculation = yield from self.turn(
-                    "calculate_egfr", demo,
-                    lambda **args: asyncio.run(asyncio.wait_for(self.mcp("calculate_egfr", args), timeout=12)), demo,
-                )
-                value = self.calculation["value"]
-                self.row = yield from self.turn(
-                    "lookup_row", {"value": value},
-                    lambda **args: asyncio.run(asyncio.wait_for(self.mcp("lookup_row", args), timeout=12)), {"value": value},
-                )
+                yield from self.calculate(demo)
             return {"answer": parts, "citations": ids, "stop": None}
         except Stop as stop:
-            self.step += 1
-            self.record(stop.tool, stop=str(stop))
-            return {"answer": [], "citations": [], "stop": {"step": stop.tool, "reason": str(stop)}}
+            return self.stopped(stop)
