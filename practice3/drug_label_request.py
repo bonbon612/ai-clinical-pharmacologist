@@ -31,7 +31,10 @@ FORMS = {
         r"(?:пролонгированн\w* таблет\w*|таблет\w*(?: с)? пролонгированн\w* высвобождени\w*|"
         r"пролонгированн\w* высвобождени\w*|(?:extended[- ]release(?: tablets?)?|er|xr))"
     ),
-    "immediate_release_tablet": r"(?:обычн\w* таблет\w*|immediate[- ]release(?: tablets?)?)",
+    "immediate_release_tablet": (
+        r"(?:обычн\w* таблет\w*|(?:таблет\w*(?: с)? )?(?:обычн\w*|немедленн\w*) высвобождени\w*|"
+        r"immediate[- ]release(?: tablets?)?|ir)"
+    ),
     "tablet": r"(?:таблет\w*|(?:oral )?tablets?)",
     "capsule": r"(?:капсул\w*|(?:oral )?capsules?)",
 }

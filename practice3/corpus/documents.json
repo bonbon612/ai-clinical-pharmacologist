@@ -5,6 +5,15 @@
     "version": "2026-06-25",
     "url": "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=8d4b8620-5e99-4d12-b4f2-e9967b627b57",
     "current": true,
+    "drug_label": {
+      "identifier": "metformin",
+      "name": "Метформин, таблетки пролонгированного высвобождения",
+      "form": "extended_release_tablet",
+      "products": [
+        {"strength_mg": 500, "rxcui": "860975"},
+        {"strength_mg": 750, "rxcui": "860981"}
+      ]
+    },
     "sections": [
       {
         "id": "initiation",

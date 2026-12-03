@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { normalize, passportAgents, searchAgents } from '../lib/agents.mjs';
+import { makeClient, normalize, passportAgents, searchAgents } from '../lib/agents.mjs';
 
 const RXCUI = /^[0-9]{1,12}$/;
 const SET_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -11,6 +11,39 @@ const FORMS = {
   capsule: /oral capsule/i,
 };
 const MAX_ITEMS = 5;
+const corpus = JSON.parse(readFileSync(new URL('./corpus/documents.json', import.meta.url), 'utf8'));
+const get = makeClient();
+
+async function lookupCorpusLabel(setId, rxcui) {
+  const params = new URLSearchParams({ setid: setId, rxcui });
+  const result = await get(`https://dailymed.nlm.nih.gov/dailymed/services/v2/spls.json?${params}`);
+  return result.data.find(label => label.setid?.toLowerCase() === setId);
+}
+
+async function preferredCorpusLabel(identifier, strengthMg, form, lookup) {
+  for (const document of corpus) {
+    const label = document.drug_label;
+    if (!document.current || !label || (form && form !== 'tablet' && form !== label.form)) continue;
+    const product = label.products.find(item =>
+      (identifier === label.identifier || item.rxcui === identifier) &&
+      (strengthMg === null || strengthMg === item.strength_mg));
+    if (!product) continue;
+
+    // Both product codes belong to the same instruction. With no strength
+    // specified, the first is used solely to verify the DailyMed mapping.
+    const setId = new URL(document.url).searchParams.get('setid');
+    const verified = await lookup(setId, product.rxcui);
+    if (!verified) continue;
+    return {
+      status: 'found',
+      selection: 'corpus',
+      drug: { rxcui: product.rxcui, name: label.name },
+      total: 1,
+      labels: [{ set_id: setId, title: verified.title }],
+    };
+  }
+  return null;
+}
 
 function matchesProduct(product, name, strengthMg, form) {
   if (!['SCD', 'SBD'].includes(product.tty) || !RXCUI.test(String(product.rxcui))) return false;
@@ -27,7 +60,9 @@ function matchesProduct(product, name, strengthMg, form) {
 }
 
 export async function findDrugLabel(identifier, strengthMg = null, form = null,
-  { search = searchAgents, passport = passportAgents } = {}) {
+  { search = searchAgents, passport = passportAgents, corpusLookup = lookupCorpusLabel } = {}) {
+  const preferred = await preferredCorpusLabel(identifier, strengthMg, form, corpusLookup);
+  if (preferred) return preferred;
   let rxcui = identifier;
   if (!RXCUI.test(identifier)) {
     const name = normalize(identifier).toLowerCase();

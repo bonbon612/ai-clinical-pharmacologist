@@ -135,8 +135,12 @@ def show_drug_label(result):
         st.write("Подтверждённая инструкция не найдена. Проверьте название, дозировку или RxCUI.")
         return
     drug = result["drug"]
-    st.text(f"{drug['name']} · RxCUI {drug['rxcui']}")
-    st.caption(f"Найдено инструкций DailyMed: {result['total']}. Показано: {len(result['labels'])}.")
+    if result.get("selection") == "corpus":
+        st.text(drug["name"])
+        st.caption(f"Инструкция из корпуса · RxCUI для проверки {drug['rxcui']}")
+    else:
+        st.text(f"{drug['name']} · RxCUI {drug['rxcui']}")
+        st.caption(f"Найдено инструкций DailyMed: {result['total']}. Показано: {len(result['labels'])}.")
     st.dataframe(
         [
             {"Название": label["title"], "SET ID": label["set_id"],

@@ -140,6 +140,8 @@ class Harness:
             if value["status"] == "found":
                 summary["rxcui"] = value["drug"]["rxcui"]
                 summary["set_ids"] = [label["set_id"] for label in value["labels"]]
+                if value.get("selection") == "corpus":
+                    summary["selection"] = "corpus"
         self.record(name, safe, summary)
         return value
 

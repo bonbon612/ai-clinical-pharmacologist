@@ -19,6 +19,7 @@ test('Local MCP lists evidence tools',async()=>{const request=new Request('http:
 
 test('Drug label search clarifies only the exact strength and form', async () => {
   const found = await findDrugLabel('metformin', 500, 'extended_release_tablet', {
+    corpusLookup: async () => null,
     search: async () => ({ approximate: false, candidates: [
       { rxcui: '20', tty: 'SCD', name: '24 HR metformin hydrochloride 500 MG Extended Release Oral Tablet' },
       { rxcui: '21', tty: 'SCD', name: 'Osmotic metformin hydrochloride 500 MG Extended Release Oral Tablet' },
@@ -34,6 +35,7 @@ test('Drug label search clarifies only the exact strength and form', async () =>
 test('Drug label search returns unique valid SET IDs from the selected RxCUI', async () => {
   const setid = '8d4b8620-5e99-4d12-b4f2-e9967b627b57';
   const result = await findDrugLabel('860975', null, null, {
+    corpusLookup: async () => null,
     search: () => assert.fail('RxCUI needs no text resolution'),
     passport: async (id) => {
       assert.equal(id, '860975');
@@ -47,4 +49,30 @@ test('Drug label search returns unique valid SET IDs from the selected RxCUI', a
   });
   assert.equal(result.status, 'found');
   assert.deepEqual(result.labels, [{ set_id: setid, title: 'Metformin' }]);
+});
+
+test('Metformin prefers the verified instruction from the reference corpus', async () => {
+  const setId = '8d4b8620-5e99-4d12-b4f2-e9967b627b57';
+  for (const [strength, rxcui] of [[null, '860975'], [500, '860975'], [750, '860981']]) {
+    const result = await findDrugLabel('metformin', strength, null, {
+      search: () => assert.fail('A verified corpus match needs no broader search'),
+      corpusLookup: async (id, code) => {
+        assert.equal(id, setId);
+        assert.equal(code, rxcui);
+        return { title: 'Metformin extended release' };
+      },
+    });
+    assert.equal(result.selection, 'corpus');
+    assert.deepEqual(result.labels, [{ set_id: setId, title: 'Metformin extended release' }]);
+  }
+});
+
+test('Explicit incompatible metformin forms or strengths bypass the corpus instruction', async () => {
+  for (const [strength, form] of [[850, null], [500, 'immediate_release_tablet'], [null, 'capsule']]) {
+    const result = await findDrugLabel('metformin', strength, form, {
+      corpusLookup: () => assert.fail('The corpus instruction is incompatible'),
+      search: async () => ({ approximate: false, candidates: [] }),
+    });
+    assert.equal(result.status, 'not_found');
+  }
 });
