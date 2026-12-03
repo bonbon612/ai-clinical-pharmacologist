@@ -5,6 +5,7 @@ import uuid
 import streamlit as st
 
 from practice3.egfr_request import is_calculation_request
+from practice3.drug_label_request import is_label_request
 from practice3.harness import Harness
 from practice3.pubmed_client import search_publications
 from practice3.pubmed_query import build_pubmed_query
@@ -47,9 +48,11 @@ def advance(approved=None):
                 calculation = state.harness.calculation
                 number = f"{calculation['value']:.1f}".replace(".", ",")
                 state.history.append(("calculation", f"рСКФ {number} {calculation['unit']}"))
+            elif not state.result["stop"] and state.harness.drug_label:
+                state.history.append(("drug_label", state.harness.drug_label))
 
 
-if question := st.chat_input("Задайте вопрос или напишите «Рассчитай рСКФ»", disabled=bool(state.waiting)):
+if question := st.chat_input("Задайте вопрос, рассчитайте рСКФ или найдите инструкцию", disabled=bool(state.waiting)):
     state.history.append(("user", question))
     state.result = None
     state.pubmed_results = None
@@ -59,24 +62,60 @@ if question := st.chat_input("Задайте вопрос или напишит�
     advance()
 
 if state.waiting:
-    st.warning(f"Шаг {state.waiting} приостановлен. Требуется подтверждение расчёта.")
+    confirmation = "Подтвердить расчёт"
     if state.waiting == "calculate_egfr":
+        st.warning("Шаг calculate_egfr приостановлен. Подтвердите параметры расчёта рСКФ.")
         args = state.harness.calculation_arguments
         sex = "мужской" if args["sex"] == "male" else "женский"
         creatinine = str(args["creatinine"]).replace(".", ",")
         st.caption(f"Возраст: {args['age']} лет · Пол: {sex} · Креатинин: {creatinine} мг/дл")
+    elif state.waiting == "find_drug_label":
+        st.warning("Шаг find_drug_label приостановлен. Подтвердите поиск в RxNorm и DailyMed.")
+        args = state.harness.drug_label_arguments
+        forms = {"tablet": "таблетки", "immediate_release_tablet": "обычные таблетки",
+                 "extended_release_tablet": "пролонгированные таблетки", "capsule": "капсулы"}
+        description = [args["identifier"]]
+        if args["strength_mg"] is not None:
+            description.append(f"{args['strength_mg']:g} мг")
+        if args["form"]:
+            description.append(forms[args["form"]])
+        st.text(" · ".join(description))
+        confirmation = "Подтвердить поиск"
     yes, no = st.columns(2)
-    if yes.button("Подтвердить расчёт"):
+    if yes.button(confirmation):
         advance(True)
         st.rerun()
     if no.button("Отклонить"):
         advance(False)
         st.rerun()
 
+def show_drug_label(result):
+    status = result["status"]
+    if status == "clarify":
+        st.write("В RxNorm найдено несколько подходящих записей. Уточните форму или дозировку либо отправьте «Найди инструкцию: RxCUI» с одним из кодов ниже.")
+        for option in result["options"]:
+            st.text(f"RxCUI {option['rxcui']} · {option['name']}")
+        return
+    if status == "specify_product":
+        st.write("Этот RxCUI обозначает вещество. Укажите RxCUI конкретной формы препарата или введите название с дозировкой и формой.")
+        return
+    if status == "not_found":
+        st.write("Подтверждённая инструкция не найдена. Проверьте название, дозировку или RxCUI.")
+        return
+    drug = result["drug"]
+    st.text(f"{drug['name']} · RxCUI {drug['rxcui']}")
+    st.caption(f"Найдено инструкций DailyMed: {result['total']}. Показано: {len(result['labels'])}.")
+    for label in result["labels"]:
+        st.text(f"{label['title']}\nSET ID {label['set_id']}")
+        st.link_button("Открыть инструкцию", f"https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid={label['set_id']}")
+
+
 for role, content in state.history:
-    with st.chat_message("assistant" if role == "calculation" else role):
+    with st.chat_message("user" if role == "user" else "assistant"):
         if role in {"user", "calculation"}:
             st.text(content)
+        elif role == "drug_label":
+            show_drug_label(content)
         else:
             for passage, id, url in content:
                 st.write(passage)
@@ -117,7 +156,8 @@ if state.result and state.result["stop"]:
 
 if state.harness:
     harness = state.harness
-    if not is_calculation_request(next(text for role, text in reversed(state.history) if role == "user")):
+    question = next(text for role, text in reversed(state.history) if role == "user")
+    if not (is_calculation_request(question) or is_label_request(question)):
         with st.expander("Найденные фрагменты", expanded=True):
             if not harness.hits:
                 st.caption("Фрагментов нет.")

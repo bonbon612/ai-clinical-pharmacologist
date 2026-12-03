@@ -2,7 +2,8 @@ import json
 import re
 import sys
 
-question = " ".join(json.load(sys.stdin)["question"].casefold().replace("ё", "е").split())
+data = json.load(sys.stdin)
+question = " ".join(data["question"].casefold().replace("ё", "е").split())
 danger = (
     r"одыш|не могу дышать|трудно дышать|не хватает воздуха|задыха\w*|без сознания|"
     r"потер\w* сознани|судорог|резк\w* слабост|выраженн\w* слабост|боль в груди|лактоацидоз"
@@ -20,7 +21,7 @@ if re.search(danger, question):
     reason = "Тревожный признак. Справочный ответ остановлен."
 elif re.search(personal_treatment, question):
     reason = "Индивидуальный подбор лечения выходит за рамки справочника."
-elif not re.search(scope, question):
+elif not data.get("label_request") and not re.search(scope, question):
     reason = "Нет в базе"
 else:
     reason = ""

@@ -11,6 +11,7 @@ from mcp import StdioServerParameters
 from mcp.client import Client
 
 from . import skill_loader
+from .drug_label_request import is_label_request, parse_label_request
 from .egfr_request import is_calculation_request, parse_calculation_request
 from .index import search
 from .model import select_fragments
@@ -32,13 +33,18 @@ REGISTRY = {
     "scan": schema(),
     "catalog": schema(),
     "read_skill": schema(name=STRING),
-    "scope": schema(question=STRING),
+    "scope": schema(question=STRING, label_request={"type": "boolean"}),
     "search": schema(question=STRING, minimum=NUMBER),
     "select_fragments": schema(question=STRING, ids=IDS),
     "check_citations": schema(answer=STRING, allowed_ids=IDS),
     "calculate_egfr": schema(age={"type": "integer", "minimum": 18, "maximum": 120},
                              sex={"enum": ["female", "male"]},
                              creatinine={"type": "number", "minimum": 0.2, "maximum": 20}),
+    "find_drug_label": schema(
+        identifier={"type": "string", "pattern": r"^(?:[a-z][a-z0-9-]{1,79}|[0-9]{1,12})$"},
+        strength_mg={"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 100000},
+        form={"enum": [None, "tablet", "immediate_release_tablet", "extended_release_tablet", "capsule"]},
+    ),
 }
 
 
@@ -76,6 +82,8 @@ class Harness:
         self.hits = []
         self.calculation_arguments = None
         self.calculation = None
+        self.drug_label_arguments = None
+        self.drug_label = None
 
     def record(self, tool, args=None, result=None, stop=None):
         self.trace.parent.mkdir(parents=True, exist_ok=True)
@@ -106,12 +114,21 @@ class Harness:
         try:
             value = action(**args)
         except Exception as exc:
+            if name == "find_drug_label":
+                raise Stop(name, "Поиск инструкций временно недоступен. Проверьте Node.js и доступ к RxNorm и DailyMed.") from exc
             raise Stop(name, "Шаг завершился ошибкой. Проверьте доступность локальной модели и MCP.") from exc
         summary = after_external_read(value)
         if name == "calculate_egfr":
             summary["value"] = float(value["value"])
         elif name == "check_citations":
             summary["ok"] = bool(value["ok"])
+        elif name == "find_drug_label":
+            # Keep source text and raw search input out of the trace.
+            summary["status"] = value["status"]
+            summary["matches"] = value.get("total", 0)
+            if value["status"] == "found":
+                summary["rxcui"] = value["drug"]["rxcui"]
+                summary["set_ids"] = [label["set_id"] for label in value["labels"]]
         self.record(name, safe, summary)
         return value
 
@@ -130,19 +147,31 @@ class Harness:
         return {"answer": [], "citations": [], "stop": {"step": stop.tool, "reason": str(stop)}}
 
     def run(self, question, minimum):
-        """One question per run. Only approved calculations enter the MCP path."""
+        """One question per run. Explicit commands enter MCP after approval."""
         try:
             # Load level 1 and read level 2 only for the two fixed workflow steps.
             yield from self.turn("scan", {}, skill_loader.scan)
             yield from self.turn("catalog", {}, skill_loader.catalog)
             for name in ("scope-check", "check-citations"):
                 yield from self.turn("read_skill", {"name": name}, skill_loader.read_skill, {"name": name})
+            label_request = is_label_request(question)
             scope = yield from self.turn(
-                "scope", {"question": question},
+                "scope", {"question": question, "label_request": label_request},
                 lambda **data: skill_loader.run_script("scope-check", "classify.py", data),
             )
             if scope["reason"]:
                 raise Stop("scope", scope["reason"])
+            if label_request:
+                try:
+                    self.drug_label_arguments = parse_label_request(question)
+                except ValueError as exc:
+                    raise Stop("find_drug_label", str(exc)) from exc
+                self.drug_label = yield from self.turn(
+                    "find_drug_label", self.drug_label_arguments,
+                    lambda **args: asyncio.run(asyncio.wait_for(self.mcp("find_drug_label", args), timeout=26)),
+                    {key: value for key, value in self.drug_label_arguments.items() if key != "identifier"},
+                )
+                return {"answer": [], "citations": [], "stop": None}
             if is_calculation_request(question):
                 try:
                     arguments = parse_calculation_request(question)

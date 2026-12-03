@@ -2,5 +2,5 @@
   "_default": "deny",
   "scan": "allow", "catalog": "allow", "read_skill": "allow",
   "scope": "allow", "search": "allow", "select_fragments": "allow",
-  "check_citations": "allow", "calculate_egfr": "ask"
+  "check_citations": "allow", "calculate_egfr": "ask", "find_drug_label": "ask"
 }

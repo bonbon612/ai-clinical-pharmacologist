@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 from mcp.client import Client
 
 from practice3 import harness, skill_loader
+from practice3.drug_label_request import EXAMPLE as LABEL_EXAMPLE
 from practice3.egfr_request import EXAMPLE
 from practice3.mcp_server import server
 from practice3.pubmed_client import search_publications
@@ -106,11 +107,29 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             skill_loader.run_script("scope-check", "../../check-citations/scripts/check.py", {})
 
-    def test_server_publishes_strict_calculator(self):
+    def test_label_command_waits_before_sending_only_product_parameters(self):
+        async def lookup(name, args):
+            self.assertEqual(name, "find_drug_label")
+            self.assertEqual(args, {"identifier": "metformin", "strength_mg": 500.0, "form": "extended_release_tablet"})
+            return {"status": "clarify", "total": 2, "options": []}
+
+        mcp = AsyncMock(side_effect=lookup)
+        engine = harness.Harness("drug-label", model=lambda *_: self.fail("Модель вызвана для поиска инструкции"), mcp=mcp)
+        pending = engine.run(LABEL_EXAMPLE, 0.12)
+        self.assertEqual(next(pending), "find_drug_label")
+        mcp.assert_not_called()
+        self.assertIsNone(finish(pending, True)["stop"])
+        self.assertEqual(engine.drug_label["status"], "clarify")
+        rows = [json.loads(line) for line in engine.trace.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(rows[-1]["tool"], "find_drug_label")
+        self.assertEqual(rows[-1]["result"]["matches"], 2)
+        self.assertNotIn("identifier", rows[-1]["arguments"])
+
+    def test_server_publishes_two_strict_tools(self):
         async def check():
             async with Client(server) as client:
                 tools = (await client.list_tools()).tools
-            self.assertEqual({tool.name for tool in tools}, {"calculate_egfr"})
+            self.assertEqual({tool.name for tool in tools}, {"calculate_egfr", "find_drug_label"})
             self.assertTrue(all(tool.input_schema["additionalProperties"] is False for tool in tools))
 
         asyncio.run(check())
