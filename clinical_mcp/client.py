@@ -15,6 +15,7 @@ from mcp.client import Client
 
 ROOT = Path(__file__).resolve().parents[1]
 REMOTE_CACHE_TTL_SECONDS = 300
+TOTAL_OPERATION_TIMEOUT_SECONDS = 12.0
 _REMOTE_CACHE: dict[str, tuple[float, Any]] = {}
 
 
@@ -70,16 +71,23 @@ async def call_tool(source: str, network_url: str, name: str, arguments: dict) -
 async def _client_operation(source: str, url: str, operation: str,
                             name: str = "", arguments: dict | None = None):
     last_error = None
+    deadline = time.monotonic() + TOTAL_OPERATION_TIMEOUT_SECONDS
     for attempt in range(3):
         try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             async with Client(_server(source, url)) as client:
                 if operation == "list":
-                    return await asyncio.wait_for(client.list_tools(), timeout=12)
-                return await asyncio.wait_for(client.call_tool(name, arguments or {}), timeout=12)
+                    return await asyncio.wait_for(client.list_tools(), timeout=remaining)
+                return await asyncio.wait_for(client.call_tool(name, arguments or {}), timeout=remaining)
         except Exception as exc:  # retries are deliberate at the network boundary
             last_error = exc
             if attempt < 2:
-                await asyncio.sleep(0.35 * (attempt + 1))
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                await asyncio.sleep(min(0.35 * (attempt + 1), remaining))
     raise RuntimeError(f"MCP недоступен после 3 попыток: {last_error}")
 
 

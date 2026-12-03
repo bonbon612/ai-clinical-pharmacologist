@@ -15,6 +15,7 @@ def main() -> None:
         time.sleep(1)
         raise SystemExit(subprocess.call([sys.executable, "-m", "streamlit", "run",
                                           "streamlit_app.py", "--server.headless=true",
+                                          "--server.address=127.0.0.1",
                                           "--browser.gatherUsageStats=false"], cwd=root))
     finally:
         for process in (network,):

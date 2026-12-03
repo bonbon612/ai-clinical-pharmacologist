@@ -14,3 +14,6 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .streamlit/secrets.toml
+data/*.sqlite3
+data/traces/
+*.inspect.ndjson

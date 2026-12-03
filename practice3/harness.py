@@ -1,0 +1,177 @@
+"""Bounded harness. A suspended Python generator resumes at the approved step."""
+import asyncio
+import json
+import re
+import sys
+from pathlib import Path
+
+from jsonschema import validate
+from jsonschema.exceptions import ValidationError
+from mcp import StdioServerParameters
+from mcp.client import Client
+
+from . import skill_loader
+from .index import search
+from .model import select_fragments
+
+POLICY = Path(__file__).with_name("policy.json")
+TRACE_DIR = Path(__file__).resolve().parents[1] / "data" / "traces"
+MAX_STEPS = 12
+
+
+def schema(**properties):
+    return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+
+
+STRING = {"type": "string"}
+NUMBER = {"type": "number"}
+IDS = {"type": "array", "items": STRING}
+REGISTRY = {
+    "scan": schema(),
+    "catalog": schema(),
+    "read_skill": schema(name=STRING),
+    "scope": schema(question=STRING),
+    "search": schema(question=STRING, minimum=NUMBER),
+    "select_fragments": schema(question=STRING, ids=IDS),
+    "check_citations": schema(answer=STRING, allowed_ids=IDS),
+    "calculate_egfr": schema(age={"type": "integer", "minimum": 18, "maximum": 120},
+                             sex={"enum": ["female", "male"]},
+                             creatinine={"type": "number", "minimum": 0.2, "maximum": 20}),
+    "lookup_row": schema(value={"type": "number", "minimum": 0}),
+}
+
+
+async def call_mcp(name, args):
+    params = StdioServerParameters(command=sys.executable, args=["-m", "practice3.mcp_server"],
+                                   cwd=str(POLICY.parent.parent))
+    async with Client(params) as client:
+        result = await client.call_tool(name, args)
+    if result.is_error or not isinstance(result.structured_content, dict):
+        raise RuntimeError("Вызов MCP завершился ошибкой")
+    return result.structured_content
+
+
+def after_external_read(value):
+    """Trace only structural counts from read results, never their free text."""
+    if isinstance(value, (str, list, dict)):
+        return {"items": len(value) if not isinstance(value, str) else 1}
+    return {}
+
+
+class Stop(RuntimeError):
+    def __init__(self, tool, message):
+        self.tool = tool
+        super().__init__(message)
+
+
+class Harness:
+    def __init__(self, session, model=select_fragments, mcp=call_mcp):
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", session):
+            raise ValueError("Некорректный ID сеанса")
+        self.trace = TRACE_DIR / f"practice3-{session}.jsonl"
+        self.model, self.mcp = model, mcp
+        self.policy = json.loads(POLICY.read_text(encoding="utf-8"))
+        self.step = 0
+        self.hits = []
+        self.calculation = None
+        self.row = None
+
+    def record(self, tool, args=None, result=None, stop=None):
+        self.trace.parent.mkdir(parents=True, exist_ok=True)
+        record = {"step": self.step, "tool": tool, "arguments": args, "result": result, "stop_reason": stop}
+        with self.trace.open("a", encoding="utf-8") as file:
+            file.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+    def turn(self, name, args, action, safe=None):
+        if self.step >= MAX_STEPS:
+            raise Stop(name, "Достигнут лимит шагов")
+        self.step += 1
+        if name not in REGISTRY:
+            raise Stop(name, "Неизвестный инструмент")
+        try:
+            validate(args, REGISTRY[name])
+        except ValidationError:
+            raise Stop(name, "Параметры не соответствуют схеме")
+        policy = self.policy.get(name, self.policy["_default"])
+        if policy == "ask":
+            self.record(name, safe, stop="Ожидается подтверждение")
+            if not (yield name):
+                raise Stop(name, "Действие отклонено")
+            self.step += 1
+            if self.step > MAX_STEPS:
+                raise Stop(name, "Достигнут лимит шагов")
+        elif policy != "allow":
+            raise Stop(name, "Действие запрещено")
+        try:
+            value = action(**args)
+        except Exception as exc:
+            raise Stop(name, "Шаг завершился ошибкой. Проверьте доступность локальной модели и MCP.") from exc
+        summary = after_external_read(value)
+        if name == "calculate_egfr":
+            summary["value"] = float(value["value"])
+        elif name == "lookup_row":
+            code = value["code"]
+            if code not in {"M01", "M02", "M03", "M04"}:
+                raise Stop(name, "Неизвестный код строки MCP")
+            summary["row_code"] = code
+        elif name == "check_citations":
+            summary["ok"] = bool(value["ok"])
+        self.record(name, safe, summary)
+        return value
+
+    def run(self, question, minimum, demo=None):
+        """One question per run. Only approved calculations enter the MCP path."""
+        try:
+            # Load level 1 and read level 2 only for the two fixed workflow steps.
+            yield from self.turn("scan", {}, skill_loader.scan)
+            yield from self.turn("catalog", {}, skill_loader.catalog)
+            for name in ("scope-check", "check-citations"):
+                yield from self.turn("read_skill", {"name": name}, skill_loader.read_skill, {"name": name})
+            scope = yield from self.turn(
+                "scope", {"question": question},
+                lambda **data: skill_loader.run_script("scope-check", "classify.py", data),
+            )
+            if scope["reason"]:
+                raise Stop("scope", scope["reason"])
+            self.hits = yield from self.turn("search", {"question": question, "minimum": minimum}, search,
+                                             {"minimum": minimum})
+            current = {row["id"]: row for row in self.hits if row["current"]}
+            if not current:
+                raise Stop("search", "Нет в базе")
+            selected = yield from self.turn(
+                "select_fragments", {"question": question, "ids": list(current)},
+                lambda question, ids: self.model(question, list(current.values())),
+                {"ids": list(current)},
+            )
+            try:
+                ids = selected["ids"]
+                validate(selected, schema(ids={"type": "array", "items": {"enum": list(current)}, "maxItems": 2}))
+            except (TypeError, KeyError, ValidationError):
+                raise Stop("select_fragments", "Модель нарушила формат ссылок")
+            if not ids:
+                raise Stop("select_fragments", "Нет в базе")
+            parts = [f"{current[id]['text']} [{id}]" for id in dict.fromkeys(ids)]
+            answer = "\n\n".join(parts)
+            check = yield from self.turn(
+                "check_citations", {"answer": answer, "allowed_ids": list(current)},
+                lambda **data: skill_loader.run_script("check-citations", "check.py", data),
+                {"selected_ids": ids},
+            )
+            if not check["ok"]:
+                raise Stop("check_citations", "Ссылки не прошли проверку")
+
+            if demo is not None:
+                self.calculation = yield from self.turn(
+                    "calculate_egfr", demo,
+                    lambda **args: asyncio.run(asyncio.wait_for(self.mcp("calculate_egfr", args), timeout=12)), demo,
+                )
+                value = self.calculation["value"]
+                self.row = yield from self.turn(
+                    "lookup_row", {"value": value},
+                    lambda **args: asyncio.run(asyncio.wait_for(self.mcp("lookup_row", args), timeout=12)), {"value": value},
+                )
+            return {"answer": parts, "citations": ids, "stop": None}
+        except Stop as stop:
+            self.step += 1
+            self.record(stop.tool, stop=str(stop))
+            return {"answer": [], "citations": [], "stop": {"step": stop.tool, "reason": str(stop)}}
