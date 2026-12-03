@@ -121,12 +121,29 @@ if state.waiting:
         advance(False)
         st.rerun()
 
-def show_drug_label(result):
+def show_drug_label(result, active_selection=None):
     status = result["status"]
     if status == "clarify":
-        st.write("В RxNorm найдено несколько подходящих записей. Уточните форму или дозировку либо отправьте «Найди инструкцию: RxCUI» с одним из кодов ниже.")
-        for option in result["options"]:
-            st.text(f"RxCUI {option['rxcui']} · {option['name']}")
+        choices = {option["rxcui"]: f"RxCUI {option['rxcui']} · {option['name']}" for option in result["options"]}
+        if active_selection is None:
+            for label in choices.values():
+                st.text(label)
+            return
+        with st.form(key=f"rxnorm-selection-{active_selection}"):
+            selected = st.radio("Выберите запись RxNorm", choices, index=None, format_func=choices.__getitem__)
+            if st.form_submit_button("Найти инструкцию в DailyMed"):
+                if selected is None:
+                    st.warning("Выберите одну запись из списка.")
+                    return
+                state.result = None
+                state.label_lookup = True
+                state.harness = Harness(state.reference_session)
+                state.pending = state.harness.run_label_selection(result, selected)
+                advance()
+                # The form explicitly authorizes the search for the selected product.
+                if state.waiting == "find_drug_label":
+                    advance(True)
+                st.rerun()
         return
     if status == "specify_product":
         st.write("Этот RxCUI обозначает вещество. Укажите RxCUI конкретной формы препарата или введите название с дозировкой и формой.")
@@ -159,7 +176,8 @@ for index, (role, content) in enumerate(state.history):
         if role in {"user", "calculation"}:
             st.text(content)
         elif role == "drug_label":
-            show_drug_label(content)
+            selectable = index == len(state.history) - 1 and index > last_user_index and not state.waiting
+            show_drug_label(content, index if selectable else None)
         else:
             for passage, id, url in content:
                 st.write(passage)

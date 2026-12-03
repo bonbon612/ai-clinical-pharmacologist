@@ -233,6 +233,23 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(finish(pending, False)["stop"]["reason"], "Действие отклонено")
         self.assertFalse(is_label_request("Инструкция к метформину: что сказано о сниженной рСКФ?"))
 
+    def test_selected_rxnorm_record_requires_approval_and_reuses_the_mcp_tool(self):
+        previous = {"status": "clarify", "options": [
+            {"rxcui": "1807888", "name": "Modified release"},
+            {"rxcui": "1807894", "name": "Osmotic release"},
+        ]}
+        mcp = AsyncMock(return_value={"status": "not_found"})
+        engine = harness.Harness("select-rxnorm", mcp=mcp)
+        rejected = finish(engine.run_label_selection(previous, "860975"))
+        self.assertIn("из списка", rejected["stop"]["reason"])
+        pending = engine.run_label_selection(previous, "1807894")
+        self.assertEqual(next(pending), "find_drug_label")
+        mcp.assert_not_called()
+        self.assertIsNone(finish(pending, True)["stop"])
+        mcp.assert_awaited_once_with("find_drug_label", {
+            "identifier": "1807894", "strength_mg": None, "form": None,
+        })
+
     def test_server_publishes_two_strict_tools(self):
         async def check():
             async with Client(server) as client:

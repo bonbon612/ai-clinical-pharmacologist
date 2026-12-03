@@ -154,6 +154,26 @@ class Harness:
             {"fields": sorted(arguments)},
         )
 
+    def lookup_label(self, arguments):
+        self.drug_label_arguments = arguments
+        self.drug_label = yield from self.turn(
+            "find_drug_label", arguments,
+            lambda **args: asyncio.run(asyncio.wait_for(self.mcp("find_drug_label", args), timeout=26)),
+            {key: value for key, value in arguments.items() if key != "identifier"},
+        )
+
+    def run_label_selection(self, previous, rxcui):
+        """Resolve only a product offered by the preceding instruction search."""
+        try:
+            if previous["status"] != "clarify" or not any(
+                option["rxcui"] == rxcui for option in previous["options"]
+            ):
+                raise Stop("find_drug_label", "Выберите запись из списка RxNorm.")
+            yield from self.lookup_label({"identifier": rxcui, "strength_mg": None, "form": None})
+            return {"answer": [], "citations": [], "stop": None}
+        except Stop as stop:
+            return self.stopped(stop)
+
     def stopped(self, stop):
         self.step = min(self.step + 1, MAX_STEPS)
         self.record(stop.tool, stop=str(stop))
@@ -198,14 +218,9 @@ class Harness:
                         label_product = parse_label_request(question)
                     elif label_product not in recognize_products(question):
                         raise ValueError("Препарат не распознан в вопросе.")
-                    self.drug_label_arguments = label_product
                 except ValueError as exc:
                     raise Stop("find_drug_label", str(exc)) from exc
-                self.drug_label = yield from self.turn(
-                    "find_drug_label", self.drug_label_arguments,
-                    lambda **args: asyncio.run(asyncio.wait_for(self.mcp("find_drug_label", args), timeout=26)),
-                    {key: value for key, value in self.drug_label_arguments.items() if key != "identifier"},
-                )
+                yield from self.lookup_label(label_product)
                 return {"answer": [], "citations": [], "stop": None}
             if is_calculation_request(question):
                 try:
